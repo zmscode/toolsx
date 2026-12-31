@@ -136,3 +136,24 @@ test "a .log finding is kept, not printed" {
         .message = "name 'tmp' says nothing about its use",
     }, logged.items[0]);
 }
+
+fn countUnformatted(source: [:0]const u8) !u32 {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var output: std.Io.Writer.Allocating = .init(arena.allocator());
+    var tally: Tally = .{};
+    var logged: std.ArrayList(Logged) = .empty;
+    const report: Report = .{ .terminal = &output.writer, .arena = arena.allocator(), .logged = &logged };
+    const rules: Rules = .{ .formatting = .{ .level = .reject } };
+
+    try lintSource(arena.allocator(), rules, "case.zig", source, &tally, report);
+
+    return tally.by_rule.get(.formatting);
+}
+
+test "formatting finds a file that zig fmt changes" {
+    try testing.expectEqual(0, try countUnformatted("const a = 1;\n"));
+    try testing.expectEqual(1, try countUnformatted("const  a = 1;\n"));
+    try testing.expectEqual(1, try countUnformatted("const a = 1;"));
+    try testing.expectEqual(0, try countUnformatted("// zig fmt: off\nconst  a = 1;\n"));
+}

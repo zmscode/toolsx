@@ -199,6 +199,59 @@ pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8, caller
     return readFlags(arena, args, start);
 }
 
+/// The flags of a user who is in a subdirectory, with their paths from the root of
+/// the project. With `--dir`, only that path changes: the others start there.
+pub fn rebaseArgs(
+    arena: Allocator,
+    io: Io,
+    /// The directory where the user is, from the root. Empty at the root.
+    from: []const u8,
+    args: []const [:0]const u8,
+) ![]const [:0]const u8 {
+    if (from.len == 0) return args;
+
+    var has_dir = false;
+    for (args) |arg| has_dir = has_dir or std.mem.eql(u8, arg, "--dir");
+
+    const result = try arena.dupe([:0]const u8, args);
+    var flag: []const u8 = "";
+    var unused: Options = .{};
+    for (result) |*arg| {
+        const value_of = flag;
+        flag = "";
+        if (std.mem.startsWith(u8, arg.*, "--")) {
+            if (!parseSwitch(&unused, arg.*)) flag = arg.*;
+            continue;
+        }
+        const wanted = if (has_dir) std.mem.eql(u8, value_of, "--dir") else isPathFlag(value_of);
+        if (!wanted) continue;
+        const rebased = if (std.mem.eql(u8, value_of, "--module"))
+            try project_files.moduleFromStart(arena, io, from, arg.*)
+        else
+            try rebaseLine(arena, io, from, arg.*);
+        arg.* = try arena.dupeSentinel(u8, rebased, 0);
+    }
+
+    return result;
+}
+
+/// True for the root file, which has no flag, and for each flag with a path.
+fn isPathFlag(flag: []const u8) bool {
+    for ([_][]const u8{ "", "--config", "--src", "--work", "--module", "--only" }) |name| {
+        if (std.mem.eql(u8, flag, name)) return true;
+    }
+
+    return false;
+}
+
+/// Rebases a path, or the path of a `path:line`.
+fn rebaseLine(arena: Allocator, io: Io, from: []const u8, value: []const u8) ![]const u8 {
+    const colon = std.mem.findScalarLast(u8, value, ':') orelse value.len;
+    const path = try project_files.fromStart(arena, io, from, value[0..colon]);
+
+    return std.mem.concat(arena, u8, &.{ path, value[colon..] });
+}
+
 /// Sets each option that is still empty.
 fn complete(arena: Allocator, io: Io, parsed: Options) !Options {
     var options = parsed;

@@ -21,6 +21,7 @@ const style = @import("../style.zig");
 const Level = enum { allow, warn, reject, log };
 
 pub const Rules = struct {
+    formatting: struct { level: Level = .allow } = .{},
     long_functions: struct { level: Level = .allow, line_count_max: u32 = 60 } = .{},
     abbreviations: struct { level: Level = .allow, banned_names: []const []const u8 = &.{} } = .{},
     debug_print: struct { level: Level = .allow } = .{},
@@ -35,6 +36,7 @@ pub const Rule = std.meta.FieldEnum(Rules);
 
 /// The rules of a project whose config gives none.
 pub const default_rules: Rules = .{
+    .formatting = .{ .level = .reject },
     .long_functions = .{ .level = .reject },
     .abbreviations = .{ .level = .warn, .banned_names = &.{ "arr", "tmp", "temp" } },
     .debug_print = .{ .level = .reject },
@@ -47,6 +49,8 @@ pub const default_rules: Rules = .{
 pub const Config = struct {
     /// The paths to check. Empty means the `--default` paths.
     included_paths: []const []const u8 = &.{},
+    /// Check `build.zig` also, when no path names it.
+    lint_build_file: bool = false,
     /// The file for the findings of level `.log`.
     log_file_path: []const u8 = "zig-out/lint.log",
     /// Null means `default_rules`. In a list of rules, a rule that is left out is `.allow`.
@@ -56,6 +60,7 @@ pub const Config = struct {
 /// The settings that `check` can change. Null keeps the value of `.lint`.
 pub const Override = struct {
     included_paths: ?[]const []const u8 = null,
+    lint_build_file: ?bool = null,
     log_file_path: ?[]const u8 = null,
     /// Replaces the whole list of rules.
     rules: ?Rules = null,
@@ -419,6 +424,24 @@ fn isDeclaration(tags: []const Token.Tag, i: usize) bool {
     };
 }
 
+/// Compares the file with what `zig fmt` writes. The finding is on the first line
+/// that differs.
+fn checkFormat(file: *File) !void {
+    const level = file.rules.formatting.level;
+    if (level == .allow) return;
+    const rendered = try file.tree.renderAlloc(file.arena);
+    const same = std.mem.findDiff(u8, file.tree.source, rendered) orelse return;
+
+    try file.findings.append(file.arena, .{
+        .start = @intCast(same),
+        .line = std.mem.countScalar(u8, file.tree.source[0..same], '\n') + 1,
+        .column = 1,
+        .rule = .formatting,
+        .level = level,
+        .message = "not in the format of `zig fmt`, which changes the file from here",
+    });
+}
+
 pub fn lintSource(
     arena: Allocator,
     rules: Rules,
@@ -452,6 +475,7 @@ pub fn lintSource(
 
     try checkNodes(&file);
     try checkTokens(&file);
+    try checkFormat(&file);
     std.mem.sort(Finding, file.findings.items, {}, Finding.isBefore);
 
     for (file.findings.items) |finding| {
@@ -466,7 +490,13 @@ pub fn lintSource(
     }
 }
 
-/// The `.zig` files of `include`, sorted, so that the output is the same on each run.
+const build_file = "build.zig";
+
+fn isBuildFile(path: []const u8) bool {
+    return std.mem.eql(u8, std.mem.cutPrefix(u8, path, "./") orelse path, build_file);
+}
+
+/// The `.zig` files of `include`, each one time, sorted, so that the output is the same on each run.
 fn collectPaths(
     arena: Allocator,
     io: std.Io,
@@ -478,6 +508,16 @@ fn collectPaths(
     for (include) |entry_path| {
         if (std.mem.endsWith(u8, entry_path, ".zig")) {
             if (!project.isExcluded(entry_path, exclude)) try paths.append(arena, entry_path);
+            continue;
+        }
+
+        const stat = std.Io.Dir.cwd().statFile(io, entry_path, .{}) catch |err| {
+            std.log.err("cannot check {s}: {t}", .{ entry_path, err });
+
+            return error.Reported;
+        };
+        if (stat.kind != .directory) {
+            std.log.warn("{s} is not a .zig file, so it is not checked", .{entry_path});
             continue;
         }
 
@@ -500,8 +540,14 @@ fn collectPaths(
     }
 
     std.mem.sort([]const u8, paths.items, {}, isPathBefore);
+    var count: usize = 0;
+    for (paths.items) |path| {
+        if (count > 0 and std.mem.eql(u8, paths.items[count - 1], path)) continue;
+        paths.items[count] = path;
+        count += 1;
+    }
 
-    return paths.items;
+    return paths.items[0..count];
 }
 
 /// The entries of a package's `.paths` that can hold Zig source. An empty entry is
@@ -570,13 +616,14 @@ fn writeLogFile(gpa: Allocator, io: std.Io, path: []const u8, logged: []const Lo
     try zon.writeBytes(io, .cwd(), path, lines.written());
 }
 
-/// What to check: the paths of the command line, else the `include` list of the
-/// config, else the `--default` paths.
+/// What to check: the paths of the command line, else `included_paths` of the
+/// config, else the `--default` paths without `build.zig`. `lint_build_file` adds
+/// `build.zig` to the last two.
 fn chooseIncluded(
     arena: Allocator,
     io: std.Io,
     args: []const [:0]const u8,
-    include: []const []const u8,
+    config: Config,
 ) ![]const []const u8 {
     var given: std.ArrayList([]const u8) = .empty;
     var defaults: std.ArrayList([]const u8) = .empty;
@@ -592,9 +639,42 @@ fn chooseIncluded(
     }
 
     if (given.items.len > 0) return given.items;
-    if (include.len > 0) return include;
+    var chosen: std.ArrayList([]const u8) = .empty;
+    if (config.included_paths.len > 0) {
+        try chosen.appendSlice(arena, config.included_paths);
+    } else {
+        for (try sourceEntries(arena, io, defaults.items)) |path| {
+            if (!isBuildFile(path)) try chosen.append(arena, path);
+        }
+    }
+    if (config.lint_build_file) {
+        const exists = if (std.Io.Dir.cwd().access(io, build_file, .{})) |_| true else |_| false;
+        if (exists) try chosen.append(arena, build_file);
+    }
 
-    return sourceEntries(arena, io, defaults.items);
+    return chosen.items;
+}
+
+/// True when the arguments name a path to check.
+fn givesPaths(args: []const [:0]const u8) bool {
+    var index: usize = 0;
+    while (index < args.len) : (index += 1) {
+        if (!std.mem.eql(u8, args[index], "--default")) return true;
+        index += 1;
+    }
+
+    return false;
+}
+
+/// True when `build.zig` is there, and no rule has checked its format yet.
+fn needsFormatCheck(io: std.Io, rules: Rules, checked: []const []const u8, excluded: []const []const u8) bool {
+    if (rules.formatting.level == .allow or project.isExcluded(build_file, excluded)) return false;
+    for (checked) |path| {
+        if (isBuildFile(path)) return false;
+    }
+    std.Io.Dir.cwd().access(io, build_file, .{}) catch return false;
+
+    return true;
 }
 
 /// Checks the source. Each of `args` is a path to check, or `--default` and a path.
@@ -614,7 +694,7 @@ pub fn run(
     const io = init.io;
 
     const rules = config.rules orelse default_rules;
-    const include = try chooseIncluded(arena, io, args, config.included_paths);
+    const include = try chooseIncluded(arena, io, args, config);
     const paths = try collectPaths(arena, io, include, excluded);
 
     var buffer: [4096]u8 = undefined;
@@ -632,6 +712,12 @@ pub fn run(
         _ = file_arena.reset(.retain_capacity);
         const source = try readSource(file_arena.allocator(), io, path);
         try lintSource(file_arena.allocator(), rules, path, source, &tally, report);
+    }
+    // The other rules can leave out `build.zig`, but it has a format too.
+    if (!givesPaths(args) and needsFormatCheck(io, rules, paths, excluded)) {
+        const source = try readSource(arena, io, build_file);
+        const only: Rules = .{ .formatting = rules.formatting };
+        try lintSource(arena, only, build_file, source, &tally, report);
     }
 
     if (usesLog(rules)) try writeLogFile(init.gpa, io, config.log_file_path, logged.items);

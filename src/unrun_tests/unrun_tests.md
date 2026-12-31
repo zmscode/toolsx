@@ -1,6 +1,7 @@
-# unrun-tests
+# tests
 
-`toolsx unrun-tests` fails when a `test` block never runs.
+`toolsx tests` runs the tests of the project. It fails when a test fails, and when a
+`test` block never runs.
 
 ## Why
 
@@ -16,7 +17,7 @@ good and never run. These tests do not run:
 ## Use
 
 ```bash
-toolsx unrun-tests
+toolsx tests
 ```
 
 It runs the `test` step of the project first. For a step with a different name, add

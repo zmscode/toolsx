@@ -88,3 +88,13 @@
     - [ ] control the end-to-end ci pipeline
     - [ ] configuration with a `ci.zon` file
 - [ ] allow for compatibility with both `git` and [jj](https://github.com/jj-vcs/jj)
+
+### commands
+
+- [ ] (*) a small command list in `toolsx.zon`, like a simple [just](https://github.com/casey/just), shelved for now
+    - [ ] each command has a name, a description and the command as one string, written in full
+    - [ ] `toolsx run <name>` runs it, and `check` could list it
+    - [ ] the TUI shows a command before it runs, and never runs one when it opens a project
+    - [ ] no dependencies, variables or conditionals
+    - [ ] TBD: a string needs a shell to run it (`sh -c`), so its quoting rules apply
+    - [ ] might make a `test-modes` tool unnecessary

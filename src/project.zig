@@ -16,6 +16,52 @@ pub const skipped_directories = [_][]const u8{ ".zig-cache", "zig-out", "zig-pkg
 /// The files that make a directory a project that `toolsx` works on.
 const project_files = [_][]const u8{ "build.zig", "build.zig.zon" };
 
+/// The nearest directory that holds `start`, or is it, with a `build.zig` or a
+/// `build.zig.zon`. Null when there is none.
+pub fn findRoot(
+    /// The system interface.
+    io: Io,
+    /// An absolute path to a directory. The result is a part of it.
+    start: []const u8,
+) !?[]const u8 {
+    var path = start;
+    while (true) {
+        var directory = try Io.Dir.openDirAbsolute(io, path, .{});
+        defer directory.close(io);
+        for (project_files) |name| {
+            if (directory.access(io, name, .{})) |_| return path else |_| {}
+        }
+        path = std.fs.path.dirname(path) orelse return null;
+    }
+}
+
+/// A path that the user gives, from the root of the project. A path that does not
+/// exist where the user is stays as it is, such as a path that a tool printed.
+pub fn fromStart(
+    /// Memory for the result.
+    arena: Allocator,
+    /// The system interface, in the root of the project.
+    io: Io,
+    /// The directory where the user is, from the root. Empty at the root.
+    from: []const u8,
+    /// The path that the user gives.
+    path: []const u8,
+) ![]const u8 {
+    if (from.len == 0 or std.fs.path.isAbsolute(path)) return path;
+    const joined = try std.fs.path.resolve(arena, &.{ from, path });
+    Io.Dir.cwd().access(io, joined, .{}) catch return path;
+
+    return joined;
+}
+
+/// `fromStart` for the path of a `name=path` module.
+pub fn moduleFromStart(arena: Allocator, io: Io, from: []const u8, module: []const u8) ![]const u8 {
+    const equals = std.mem.findScalar(u8, module, '=') orelse return module;
+    const path = try fromStart(arena, io, from, module[equals + 1 ..]);
+
+    return std.fmt.allocPrint(arena, "{s}={s}", .{ module[0..equals], path });
+}
+
 /// The first of `build.zig` and `build.zig.zon` that `directory` does not have.
 /// Null when it has both.
 pub fn missingFile(io: Io, directory: Io.Dir) ?[]const u8 {
@@ -108,7 +154,7 @@ fn strings(arena: Allocator, zoir: *const Zoir, items: Zoir.Node.Index.Range) Ma
     return found;
 }
 
-/// The directories and `.zig` and `.zon` files that `fmt-check` and `lint` check:
+/// The directories and `.zig` and `.zon` files that `lint` and `test` check:
 /// the entries of `paths`. When there are no paths, or they include the whole
 /// directory, the entries at the top of the directory.
 pub fn sourceEntries(

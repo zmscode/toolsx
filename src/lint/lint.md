@@ -32,12 +32,15 @@ a file. A section with no `.rules` keeps the default rules. In a `.rules`
 list, a rule that is left out is `.allow`. To use a different file, add
 `--config=<file>`. It has the same form as `toolsx.zon`.
 
-The tool leaves out the `excluded_paths` of `.project`.
+The tool leaves out the `excluded_paths` of `.project`. It also leaves out
+`build.zig` (but for the `formatting` rule), unless `.lint_build_file` is `true`, `included_paths` names it, or you
+give its path.
 
 ## Rules
 
 | Rule              | Finds                                                                     | Setting            |
 | ----------------- | ------------------------------------------------------------------------- | ------------------ |
+| `formatting`      | A file that `zig fmt` changes. It changes no file                         |                    |
 | `long_functions`  | A function over the limit. Functions that return a `type` are not counted | `line_count_max` (60) |
 | `abbreviations`   | A declared name on the banned list                                        | `banned_names`        |
 | `debug_print`     | `std.debug.print` outside a test                                          |                    |

@@ -6,15 +6,16 @@
 
 - `docs/ideas.md`, the list of ideas.
 - `toolsx`, one command line program for the tools that were in `stdx`: `check`,
-  `fmt-check`, `lint`, `unrun-tests`, `mutate` and `docs`. A project needs no change
+  `lint`, `tests`, `mutate` and `docs`. A project needs no change
   to use them.
 - `toolsx.zon`, one config file with `.project` for shared facts and a section for
   each tool in `.tools`. It replaces `lint.zon` and `mutate.zon`.
 - Settings that apply only when `check` runs `lint` or `mutate`, and `mutate` as an
   optional check.
 - `.caught_mutants_percent_min`, which makes `mutate` fail below a score.
-- A command stops with a message in a directory without `build.zig` and
-  `build.zig.zon`.
+- A command works from a subdirectory of a project.
+- `lint` checks the format of `zig fmt`, as the rule `formatting`.
+- `lint` leaves out `build.zig`, but for its format. `.lint_build_file` adds it.
 - `toolsx init`, which makes `toolsx.zon`. It replaces `lint --init` and
   `mutate --init`.
 - `-C <dir>` and `--zig=<path>`.
@@ -30,8 +31,8 @@
 
 Compared with the build steps of `stdx`:
 
-- `unrun-tests` reads the compile commands of `zig build test --verbose`. A project
-  does not call a helper in `build.zig`.
+- `tests` also fails when a test never runs. It reads the compile commands of
+  `zig build test --verbose`. A project does not call a helper in `build.zig`.
 - `mutate` and `docs` find a default root file. They take its modules from the test
   step.
 - `check` runs its checks one after the other.

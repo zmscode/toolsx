@@ -13,9 +13,9 @@ const zig_build = @import("zig_build.zig");
 pub const Check = config_file.Check;
 
 /// The checks without a list, in order.
-const all_checks = [_]Check{ .@"fmt-check", .lint, .@"test", .@"unrun-tests" };
+const all_checks = [_]Check{ .lint, .tests };
 /// The names that a flag can give.
-const names_listed = "fmt-check, lint, test, unrun-tests and mutate";
+const names_listed = "lint, tests and mutate";
 
 /// The flags of `toolsx check`.
 const CheckFlags = struct {
@@ -23,8 +23,7 @@ const CheckFlags = struct {
     step: ?[]const u8 = null,
     positional: struct { checks: []const []const u8 = &.{} },
 
-    pub const about = "Runs fmt-check, lint, test and unrun-tests, or the checks given, which " ++
-        "can include mutate. " ++
+    pub const about = "Runs lint and tests, or the checks given, which can include mutate. " ++
         "Arguments after `--` go to `zig build`.";
 };
 
@@ -46,8 +45,16 @@ pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
     const configured = config.tools.check.tools_to_run_in_order;
     const listed = if (given.len == 0 and configured.len > 0) configured else try chooseChecks(arena, given);
     const checks = try withoutRepeats(arena, listed);
+    // A check that the user names must run. One of the default list can be skipped.
+    const by_default = given.len == 0 and configured.len == 0;
+    var skipped_count: usize = 0;
     for (checks) |check| {
         try report(context, .heading, "== {s} ==", .{@tagName(check)});
+        if (by_default and check == .tests and !commands.hasBuildFile(io)) {
+            try report(context, .warning, "skipped: there is no build.zig", .{});
+            skipped_count += 1;
+            continue;
+        }
         // A check that stops must not hide the result of the other checks.
         const passed = runner.passes(check) catch |err| stopped: {
             if (err != error.Reported) try report(context, .failure, "{s} stopped: {t}", .{ @tagName(check), err });
@@ -56,7 +63,13 @@ pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
         if (!passed) try failed.append(arena, @tagName(check));
     }
     if (failed.items.len == 0) {
-        try report(context, .success, "check: {d} of {d} passed", .{ checks.len, checks.len });
+        const run_count = checks.len - skipped_count;
+        if (skipped_count == 0) {
+            try report(context, .success, "check: {d} of {d} passed", .{ run_count, run_count });
+        } else {
+            const counts = .{ run_count, run_count, skipped_count };
+            try report(context, .success, "check: {d} of {d} passed, {d} skipped", counts);
+        }
 
         return 0;
     }
@@ -65,7 +78,7 @@ pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
     return 1;
 }
 
-/// What the checks share: `test` and `unrun-tests` use one run of `zig build`.
+/// What the checks share: `tests` and `mutate` use one run of `zig build`.
 const Runner = struct {
     context: commands.Context,
     step: []const u8,
@@ -74,21 +87,21 @@ const Runner = struct {
 
     fn passes(runner: *Runner, check: Check) !bool {
         switch (check) {
-            .@"fmt-check" => return try commands.fmtCheck(runner.context, &.{}) == 0,
             .lint => return try commands.lint(runner.context, &.{}, .check) == 0,
             .mutate => return runner.passesMutate(),
-            .@"test" => return (try runner.build()).passed,
-            .@"unrun-tests" => return commands.reportUnrun(runner.context, try runner.build()),
+            .tests => return commands.judgeTests(runner.context, try runner.build()),
         }
     }
 
     /// `mutate` needs tests that pass. It takes the modules from their build.
     fn passesMutate(runner: *Runner) !bool {
-        const built = try runner.build();
-        if (!built.passed) {
-            try report(runner.context, .warning, "mutate does not run, because the tests fail", .{});
+        const built = if (commands.hasBuildFile(runner.context.init.io)) try runner.build() else null;
+        if (built) |result| {
+            if (!result.passed) {
+                try report(runner.context, .warning, "mutate does not run, because the tests fail", .{});
 
-            return false;
+                return false;
+            }
         }
 
         return try commands.mutate(runner.context, &.{}, .check, built) == 0;

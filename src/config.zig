@@ -17,7 +17,7 @@ pub const file_name = "toolsx.zon";
 const old_names = [_][]const u8{ "lint.zon", "mutate.zon" };
 
 /// The name of each check of `toolsx check`.
-pub const Check = enum { @"fmt-check", lint, @"test", @"unrun-tests", mutate };
+pub const Check = enum { lint, tests, mutate };
 
 /// Who runs a tool: a person, or `toolsx check`.
 pub const Caller = enum { standalone, check };
@@ -111,8 +111,8 @@ pub const template =
     \\
     \\    .tools = .{
     \\        .check = .{
-    \\            // The checks, in order. Empty means .@"fmt-check", .lint, .@"test"
-    \\            // and .@"unrun-tests". You can add .mutate.
+    \\            // The checks, in order. Empty means .lint and .tests. You can
+    \\            // add .mutate.
     \\            // .tools_to_run_in_order = .{},
     \\
     \\            // How a tool behaves in `check`. `.same_as_standalone` uses its
@@ -126,6 +126,9 @@ pub const template =
     \\        .lint = .{
     \\            // The paths to check. Empty means the `.paths` of build.zig.zon.
     \\            // .included_paths = .{},
+    \\            // Check build.zig also, when a path does not name it.
+    \\            // .lint_build_file = false,
+    \\            // Its format is checked without this.
     \\            // .log_file_path = "zig-out/lint.log",
     \\
     \\            // .allow: not checked. .warn: reported. .reject: the check fails.
@@ -133,6 +136,7 @@ pub const template =
     \\            // A rule that you remove from this list is .allow.
     \\            // One exception: `// lint:allow <rule>: <reason>` on the line or above.
     \\            .rules = .{
+    \\                .formatting = .{ .level = .reject },
     \\                .long_functions = .{ .level = .reject, .line_count_max = 60 },
     \\                .abbreviations = .{ .level = .warn, .banned_names = .{ "arr", "tmp", "temp" } },
     \\                .debug_print = .{ .level = .reject },

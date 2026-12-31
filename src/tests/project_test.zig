@@ -56,3 +56,17 @@ test "missingFile asks for build.zig and build.zig.zon" {
     try dir.writeFile(std.testing.io, .{ .sub_path = "build.zig.zon", .data = "" });
     try std.testing.expectEqual(null, project.missingFile(std.testing.io, dir));
 }
+
+test "findRoot goes up to the directory with a build file" {
+    var tmp_dir = std.testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    try tmp_dir.dir.createDirPath(std.testing.io, "outer/inner");
+    try tmp_dir.dir.writeFile(std.testing.io, .{ .sub_path = "outer/build.zig", .data = "" });
+    const start = try tmp_dir.dir.realPathFileAlloc(std.testing.io, "outer/inner", arena.allocator());
+
+    const root = (try project.findRoot(std.testing.io, start)).?;
+
+    try std.testing.expectEqualStrings(std.fs.path.dirname(start).?, root);
+}

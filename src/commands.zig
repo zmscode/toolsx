@@ -23,6 +23,8 @@ pub const Context = struct {
     zig: []const u8 = "zig",
     /// The colour modes of the output.
     color: style.Modes = .{},
+    /// The directory where the user is, from the root of the project. Empty at the root.
+    from: []const u8 = "",
 };
 
 /// The arguments before `--`, and the arguments after it.
@@ -65,21 +67,28 @@ pub fn parseFlags(
     };
 }
 
-/// Stops a command when the current directory is not a project.
-pub fn requireProject(io: Io) error{Reported}!void {
+/// Stops `init` when the current directory is not a project.
+fn requireProject(io: Io) error{Reported}!void {
     const name = project.missingFile(io, .cwd()) orelse return;
-    std.log.err("there is no {s} here. Run toolsx in a project with build.zig and build.zig.zon.", .{name});
+    std.log.err("there is no {s} here. `toolsx init` needs build.zig and build.zig.zon.", .{name});
 
     return error.Reported;
 }
 
 /// Tells if the arguments ask for the help text.
-pub fn hasHelp(args: []const [:0]const u8) bool {
+fn hasHelp(args: []const [:0]const u8) bool {
     for (args) |arg| {
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return true;
     }
 
     return false;
+}
+
+/// Tells if the current directory has a `build.zig`.
+pub fn hasBuildFile(io: Io) bool {
+    Io.Dir.cwd().access(io, "build.zig", .{}) catch return false;
+
+    return true;
 }
 
 /// The directories and files of the project that the tools check.
@@ -88,44 +97,6 @@ fn sourceEntries(context: Context) ![]const []const u8 {
     const manifest = try project.readManifest(arena, context.init.io);
 
     return project.sourceEntries(arena, context.init.io, manifest.paths);
-}
-
-/// `toolsx fmt-check`.
-pub fn fmtCheck(context: Context, args: []const [:0]const u8) !u8 {
-    _ = parseFlags(struct {
-        pub const about = "Fails when a file does not have the format of `zig fmt`. It changes no file.";
-    }, context, "toolsx fmt-check", args);
-
-    const arena = context.init.arena.allocator();
-    const io = context.init.io;
-    const entries = try sourceEntries(context);
-    if (entries.len == 0) return 0;
-
-    var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(arena, &.{ context.zig, "fmt", "--check" });
-    for ((try loadConfig(context)).project.excluded_paths) |path| {
-        try argv.appendSlice(arena, &.{ "--exclude", path });
-    }
-    try argv.appendSlice(arena, entries);
-    // `zig fmt` writes from the start of a redirected file, over the lines before it.
-    const output = try std.process.run(context.init.gpa, io, .{ .argv = argv.items });
-    defer context.init.gpa.free(output.stdout);
-    defer context.init.gpa.free(output.stderr);
-    var buffer: [1024]u8 = undefined;
-    var stdout = Io.File.stdout().writerStreaming(io, &buffer);
-    const terminal: Io.Terminal = .{ .writer = &stdout.interface, .mode = context.color.out };
-    var files = std.mem.tokenizeScalar(u8, output.stdout, '\n');
-    while (files.next()) |file| {
-        try style.print(terminal, .warning, "{s}", .{file});
-        try stdout.interface.writeByte('\n');
-    }
-    try stdout.interface.flush();
-    try Io.File.stderr().writeStreamingAll(io, output.stderr);
-    if (output.term == .exited and output.term.exited == 0) return 0;
-    const rest = " run `zig fmt` on these files.\n";
-    try style.writeLabel(io, .stderr(), context.color.err, .failure, "error:", rest);
-
-    return 1;
 }
 
 /// `toolsx lint [--config=<file>] [path...]`.
@@ -141,13 +112,13 @@ pub fn lint(context: Context, args: []const [:0]const u8, caller: config_file.Ca
     var given: std.ArrayList([:0]const u8) = .empty;
     for (args) |arg| {
         if (std.mem.startsWith(u8, arg, "--config=")) {
-            config = arg["--config=".len..];
+            config = try project.fromStart(arena, io, context.from, arg["--config=".len..]);
             continue;
         }
         if (std.mem.startsWith(u8, arg, "-")) {
             std.process.fatal("unknown flag {s}\n{s}", .{ arg, lint_usage });
         }
-        try given.append(arena, arg);
+        try given.append(arena, try arena.dupeSentinel(u8, try project.fromStart(arena, io, context.from, arg), 0));
     }
 
     var argv: std.ArrayList([:0]const u8) = .empty;
@@ -183,6 +154,7 @@ pub fn initConfig(context: Context, args: []const [:0]const u8) !u8 {
     _ = parseFlags(struct {
         pub const about = "Makes toolsx.zon with each setting. It does not replace a file.";
     }, context, "toolsx init", args);
+    try requireProject(context.init.io);
     config_file.writeTemplate(context.init.io, .cwd()) catch |err|
         std.process.fatal("cannot make {s}: {t}", .{ config_file.file_name, err });
 
@@ -201,28 +173,42 @@ fn loadConfig(context: Context) !config_file.Config {
     return config_file.load(context.init.arena.allocator(), context.init.io, .cwd(), null);
 }
 
-/// The flags of `toolsx unrun-tests`.
-const UnrunFlags = struct {
+/// The flags of `toolsx tests`.
+const TestsFlags = struct {
     /// The `zig build` step that runs the tests, instead of the one in `toolsx.zon`.
     step: ?[]const u8 = null,
 
-    pub const about = "Fails when a `test` block never runs. It runs `zig build <step>` first. " ++
-        "Arguments after `--` go to `zig build`.";
+    pub const about = "Runs `zig build <step>`. It fails when a test fails, or when a `test` block " ++
+        "never runs. Arguments after `--` go to `zig build`.";
 };
 
-/// `toolsx unrun-tests`.
-pub fn unrunTests(context: Context, args: []const [:0]const u8) !u8 {
+/// `toolsx tests`.
+pub fn testsCommand(context: Context, args: []const [:0]const u8) !u8 {
     const split = splitAtDashes(args);
-    const parsed = parseFlags(UnrunFlags, context, "toolsx unrun-tests", split.own);
+    const parsed = parseFlags(TestsFlags, context, "toolsx tests", split.own);
     const built = try runBuild(context, try chooseStep(context, parsed.step), split.build);
 
-    return @intFromBool(!try reportUnrun(context, built));
+    return @intFromBool(!try judgeTests(context, built));
+}
+
+/// Writes the tests that never run in the programs of `built`. Returns true when
+/// there are none, and the tests passed.
+pub fn judgeTests(context: Context, built: zig_build.Result) !bool {
+    const all_run = try reportUnrun(context, built);
+
+    return built.passed and all_run;
 }
 
 /// Runs the step of the project that compiles its test programs.
 pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8) !zig_build.Result {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
+    if (!hasBuildFile(io)) {
+        std.log.err("there is no build.zig here, so there are no test programs", .{});
+
+        return error.Reported;
+    }
+
     const line = try std.fmt.allocPrint(arena, "toolsx: zig build {s}", .{step});
     try style.writeLabel(io, .stderr(), context.color.err, .note, line, "\n");
 
@@ -236,7 +222,7 @@ pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8)
 
 /// Writes the tests that never run in the programs of `built`. Returns true when
 /// there are none.
-pub fn reportUnrun(context: Context, built: zig_build.Result) !bool {
+fn reportUnrun(context: Context, built: zig_build.Result) !bool {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     const paths = try sourceEntries(context);
@@ -274,14 +260,14 @@ pub fn mutate(
         return 0;
     }
 
-    const argv = try std.mem.concat(arena, [:0]const u8, &.{ &.{"toolsx mutate"}, args });
+    const rebased = try mutate_tool.rebaseArgs(arena, io, context.from, args);
+    const argv = try std.mem.concat(arena, [:0]const u8, &.{ &.{"toolsx mutate"}, rebased });
     var options = try mutate_tool.parseOptions(arena, io, argv, caller);
     // The paths of the flags are relative to the project.
     if (!std.mem.eql(u8, options.dir, ".")) {
         try std.process.setCurrentPath(io, options.dir);
         options.dir = ".";
     }
-    try requireProject(io);
 
     const manifest = try project.readManifest(arena, io);
     if (options.root.len == 0) {
@@ -324,6 +310,7 @@ fn findModules(
     built: ?zig_build.Result,
 ) !?[]const zig_build.Module {
     const arena = context.init.arena.allocator();
+    if (!hasBuildFile(context.init.io)) return null;
     const command = try findCommand(context, root, step, built) orelse return null;
 
     return try zig_build.modules(arena, command.argv);
@@ -380,8 +367,11 @@ pub fn docs(context: Context, args: []const [:0]const u8) !u8 {
     const io = context.init.io;
     const manifest = try project.readManifest(arena, io);
     const config = try loadConfig(context);
-    const root = parsed.positional.root orelse config.project.root_source_file orelse
-        try project.defaultRoot(arena, io, manifest) orelse
+    const given: ?[]const u8 = if (parsed.positional.root) |path|
+        try project.fromStart(arena, io, context.from, path)
+    else
+        config.project.root_source_file;
+    const root = given orelse try project.defaultRoot(arena, io, manifest) orelse
         std.process.fatal("give the root file, such as src/root.zig", .{});
     const name = manifest.name orelse std.fs.path.stem(root);
 
@@ -409,13 +399,16 @@ fn buildPages(context: Context, root: []const u8, name: []const u8, parsed: Docs
         try argv.appendSlice(arena, &.{ "--dep", module[0..cut] });
     }
     try argv.append(arena, try std.fmt.allocPrint(arena, "-Mroot={s}", .{root}));
-    for (parsed.module) |module| try argv.append(arena, try std.fmt.allocPrint(arena, "-M{s}", .{module}));
+    for (parsed.module) |module| {
+        const rebased = try project.moduleFromStart(arena, io, context.from, module);
+        try argv.append(arena, try std.fmt.allocPrint(arena, "-M{s}", .{rebased}));
+    }
     const emit = try std.fmt.allocPrint(arena, "-femit-docs={s}", .{docs_directory});
     try argv.appendSlice(arena, &.{ "--name", name, emit, "-fno-emit-bin", "--cache-dir", ".zig-cache" });
 
     const alone = try compile(context, argv.items, null);
     if (alone.len == 0) return true;
-    if (parsed.module.len > 0) return fail(io, alone);
+    if (parsed.module.len > 0 or !hasBuildFile(io)) return fail(io, alone);
     const command = try findCommand(context, root, try chooseStep(context, parsed.step), null) orelse return fail(io, alone);
     const copy = try zig_build.docsArgs(arena, command.argv, name, docs_directory);
     const errors = try compile(context, copy, command.cwd);

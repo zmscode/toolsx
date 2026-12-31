@@ -8,30 +8,33 @@ const std = @import("std");
 const Io = std.Io;
 const check = @import("check.zig");
 const commands = @import("commands.zig");
+const project = @import("project.zig");
 const style = @import("style.zig");
 
 const usage =
     \\usage: toolsx [-C <dir>] [--zig=<path>] <command> [options]
     \\
     \\commands:
-    \\  check [check...]   run fmt-check, lint, test and unrun-tests, or those given
-    \\  fmt-check          fail when a file does not have the format of `zig fmt`
+    \\  check [check...]   run lint and tests, or those given
     \\  lint [path...]     check the source against toolsx.zon, or the default rules
-    \\  unrun-tests        fail when a test never runs
+    \\  tests              run the tests, and fail when one never runs
     \\  mutate [root.zig]  run mutation tests
     \\  docs [root.zig]    build the API pages, serve them and open them
     \\  init               make toolsx.zon with each setting
     \\
     \\options:
-    \\  -C <dir>           run in this directory
+    \\  -C <dir>           start in this directory
     \\  --zig=<path>       the compiler (default: zig)
+    \\
+    \\It runs on the project of this directory, or of the nearest one above it with a
+    \\build.zig or a build.zig.zon.
     \\
     \\`toolsx <command> --help` shows the options of a command.
     \\NO_COLOR=1 turns colour off. CLICOLOR_FORCE=1 keeps it in a pipe.
     \\
 ;
 
-const Command = enum { check, @"fmt-check", lint, @"unrun-tests", mutate, docs, init, help };
+const Command = enum { check, lint, tests, mutate, docs, init, help };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -58,7 +61,8 @@ pub fn main(init: std.process.Init) !u8 {
 
         return 2;
     };
-    const context: commands.Context = .{ .init = init, .zig = zig, .color = color };
+    var context: commands.Context = .{ .init = init, .zig = zig, .color = color };
+    try enterProject(&context);
     const rest = args[index + 1 ..];
 
     return run(context, chosen, rest) catch |err| {
@@ -69,17 +73,26 @@ pub fn main(init: std.process.Init) !u8 {
     };
 }
 
+/// Goes to the root of the project, as `zig build` does, and keeps where the user
+/// was. Without a project, it stays.
+fn enterProject(context: *commands.Context) !void {
+    const arena = context.init.arena.allocator();
+    const io = context.init.io;
+    const start = try Io.Dir.cwd().realPathFileAlloc(io, ".", arena);
+    const root = try project.findRoot(io, start) orelse return;
+    if (root.len == start.len) return;
+
+    context.from = std.mem.trimStart(u8, start[root.len..], "/");
+    try std.process.setCurrentPath(io, root);
+    context.zig = try project.fromStart(arena, io, context.from, context.zig);
+}
+
 /// Runs a command with its arguments. Returns the exit code.
 fn run(context: commands.Context, command: Command, args: []const [:0]const u8) !u8 {
-    // `mutate` checks the directory of its `--dir` flag itself.
-    const asks_help = commands.hasHelp(commands.splitAtDashes(args).own);
-    if (command != .help and command != .mutate and !asks_help) try commands.requireProject(context.init.io);
-
     switch (command) {
         .check => return check.run(context, args),
-        .@"fmt-check" => return commands.fmtCheck(context, args),
         .lint => return commands.lint(context, args, .standalone),
-        .@"unrun-tests" => return commands.unrunTests(context, args),
+        .tests => return commands.testsCommand(context, args),
         .mutate => return commands.mutate(context, args, .standalone, null),
         .docs => return commands.docs(context, args),
         .init => return commands.initConfig(context, args),

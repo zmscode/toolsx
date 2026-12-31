@@ -24,10 +24,9 @@ toolsx check
 
 | Command              | What it does                                                   |
 | -------------------- | -------------------------------------------------------------- |
-| `toolsx check`       | Runs `fmt-check`, `lint`, `test` and `unrun-tests`             |
-| `toolsx fmt-check`   | Fails when a file does not have the format of `zig fmt`        |
+| `toolsx check`       | Runs `lint` and `tests`                                        |
 | `toolsx lint`        | Checks the source against the [lint rules](src/lint/lint.md)   |
-| `toolsx unrun-tests` | Fails when a [test never runs](src/unrun_tests/unrun_tests.md) |
+| `toolsx tests`       | Runs the tests, and fails when a [test never runs](src/unrun_tests/unrun_tests.md) |
 | `toolsx mutate`      | Runs [mutation tests](src/mutate/mutate.md)                    |
 | `toolsx docs`        | Builds the API pages, serves them and opens them               |
 | `toolsx init`        | Makes [`toolsx.zon`](#toolsxzon)                               |
@@ -39,11 +38,24 @@ On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
 
 ## The project
 
-- `toolsx` runs only in a directory with a `build.zig` and a `build.zig.zon`.
-- `test` and `unrun-tests` need a `build.zig` with a `test` step. For a step with a
-  different name, add `--step=<name>`.
+`toolsx` works on the project of the current directory, or of the nearest one above
+it with a `build.zig` or a `build.zig.zon`. Without one, it works on the current
+directory. A path that you give is relative to where you are.
+
+| Command        | What it needs                                |
+| -------------- | -------------------------------------------- |
+| `lint`         | Nothing                                      |
+| `tests`        | A `build.zig` with a `test` step              |
+| `mutate`       | A root file, such as `src/root.zig`          |
+| `docs`         | A root file                                  |
+| `init`         | A `build.zig` and a `build.zig.zon`           |
+
+- `check` skips `tests` when there is no `build.zig`. It fails when you name `tests`.
+- For a test step with a different name, add `--step=<name>`.
 - Arguments after `--` go to `zig build`: `toolsx check -- -Dfoo=bar`.
 - The tools check the `.paths` of `build.zig.zon`, not each file in the directory.
+  `lint` checks only the format of `build.zig`, unless
+  `.tools.lint.lint_build_file` is `true`.
 - The work files are in `.zig-cache/` of the project.
 
 ## toolsx.zon
@@ -56,7 +68,7 @@ One file holds the settings. A project needs it only to change a default.
     .project = .{ .test_step_name = "test" },
     .tools = .{
         .check = .{
-            .tools_to_run_in_order = .{ .@"fmt-check", .lint, .@"test", .mutate },
+            .tools_to_run_in_order = .{ .lint, .tests, .mutate },
             .settings_when_run_by_check = .{
                 .mutate = .{ .override = .{ .only_lines_changed_since_git_ref = "main" } },
             },
@@ -87,7 +99,7 @@ In `check`, `lint` and `mutate` use their own section, which is
 `mutate` only with `.caught_mutants_percent_min`.
 
 A misspelled name is an error. To run some checks one time, give their names:
-`toolsx check lint test`. A check that is listed twice runs once.
+`toolsx check lint tests`. A check that is listed twice runs once.
 
 ## Work on toolsx
 
