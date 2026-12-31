@@ -95,3 +95,16 @@ test "docsArgs builds the pages of the same modules" {
         "-fno-emit-bin",
     }, copy);
 }
+
+test "reads a command line that zig coloured" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const arena = memory.allocator();
+
+    const line = "\x1b[32m\x1b[1minfo\x1b[0m\x1b[2m\x1b[1m(verbose): \x1b[0mzig test -Mroot=a.zig";
+    const plain = try zig_build.withoutColour(arena, line);
+    try testing.expectEqualStrings("info(verbose): zig test -Mroot=a.zig", plain);
+
+    const command = (try zig_build.parseLine(arena, plain)).?;
+    try testing.expectEqualStrings("-Mroot=a.zig", command.argv[2]);
+}

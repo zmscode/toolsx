@@ -8,6 +8,7 @@ const std = @import("std");
 const Io = std.Io;
 const check = @import("check.zig");
 const commands = @import("commands.zig");
+const style = @import("style.zig");
 
 const usage =
     \\usage: toolsx [-C <dir>] [--zig=<path>] <command> [options]
@@ -25,6 +26,7 @@ const usage =
     \\  --zig=<path>       the compiler (default: zig)
     \\
     \\`toolsx <command> --help` shows the options of a command.
+    \\NO_COLOR=1 turns colour off. CLICOLOR_FORCE=1 keeps it in a pipe.
     \\
 ;
 
@@ -48,13 +50,14 @@ pub fn main(init: std.process.Init) !u8 {
         } else break;
     }
 
+    const color = try style.Modes.detect(io, init.environ_map);
     const command = if (index < args.len) parseCommand(args[index]) else null;
     const chosen = command orelse {
-        try Io.File.stderr().writeStreamingAll(io, usage);
+        try style.writeUsage(io, .stderr(), color.err, usage);
 
         return 2;
     };
-    const context: commands.Context = .{ .init = init, .zig = zig };
+    const context: commands.Context = .{ .init = init, .zig = zig, .color = color };
     const rest = args[index + 1 ..];
 
     switch (chosen) {
@@ -64,7 +67,7 @@ pub fn main(init: std.process.Init) !u8 {
         .@"unrun-tests" => return commands.unrunTests(context, rest),
         .mutate => return commands.mutate(context, rest),
         .docs => return commands.docs(context, rest),
-        .help => try Io.File.stdout().writeStreamingAll(io, usage),
+        .help => try style.writeUsage(io, .stdout(), color.out, usage),
     }
 
     return 0;
@@ -78,6 +81,7 @@ fn parseCommand(text: []const u8) ?Command {
 
 test {
     _ = @import("check.zig");
+    _ = @import("style.zig");
     _ = @import("commands.zig");
     _ = @import("docs/docs.zig");
     _ = @import("lint/lint.zig");

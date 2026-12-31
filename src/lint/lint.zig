@@ -16,6 +16,7 @@ const Allocator = std.mem.Allocator;
 const Ast = std.zig.Ast;
 const Token = std.zig.Token;
 const zon = @import("stdx").zon;
+const style = @import("../style.zig");
 
 const Level = enum { allow, warn, reject, log };
 
@@ -135,6 +136,8 @@ pub const Report = struct {
     terminal: *std.Io.Writer,
     arena: Allocator,
     logged: *std.ArrayList(Logged),
+    /// The colour mode of `terminal`.
+    mode: std.Io.Terminal.Mode = .no_color,
 
     fn write(report: Report, path: []const u8, finding: Finding) !void {
         const severity = switch (finding.level) {
@@ -144,9 +147,14 @@ pub const Report = struct {
             .log => return report.keep(path, finding),
         };
 
-        try report.terminal.print("{s}:{d}:{d}: {s}: {s} [{t}]\n", .{
-            path, finding.line, finding.column, severity, finding.message, finding.rule,
-        });
+        const role: style.Role = if (finding.level == .warn) .warning else .failure;
+        const terminal: std.Io.Terminal = .{ .writer = report.terminal, .mode = report.mode };
+        try style.print(terminal, .place, "{s}:{d}:{d}:", .{ path, finding.line, finding.column });
+        try report.terminal.writeByte(' ');
+        try style.print(terminal, role, "{s}:", .{severity});
+        try report.terminal.print(" {s} ", .{finding.message});
+        try style.print(terminal, .note, "[{t}]", .{finding.rule});
+        try report.terminal.writeByte('\n');
     }
 
     fn keep(report: Report, path: []const u8, finding: Finding) !void {
@@ -471,9 +479,11 @@ pub fn lintSource(
         const first = file.tree.errors[0];
         const at = file.tree.tokenLocation(0, first.token);
 
-        try out.print("{s}:{d}:{d}: error: not checked, does not parse: ", .{
-            path, at.line + 1, at.column + 1,
-        });
+        const terminal: std.Io.Terminal = .{ .writer = out, .mode = report.mode };
+        try style.print(terminal, .place, "{s}:{d}:{d}:", .{ path, at.line + 1, at.column + 1 });
+        try out.writeByte(' ');
+        try style.print(terminal, .failure, "error:", .{});
+        try out.writeAll(" not checked, does not parse: ");
         try file.tree.renderError(first, out);
         try out.writeByte('\n');
         return;
@@ -598,10 +608,15 @@ fn findConfig(arena: Allocator, io: std.Io, path: []const u8) !Config {
     return (try zon.parse(Config, arena, default_zon, .{})).value;
 }
 
-fn writeSummary(tally: Tally, out: *std.Io.Writer) !void {
-    try out.print("files: {d}, errors: {d}, warnings: {d}\n", .{
-        tally.file_count, tally.error_count, tally.warning_count,
-    });
+fn writeSummary(tally: Tally, terminal: std.Io.Terminal) !void {
+    const out = terminal.writer;
+    const errors: style.Role = if (tally.error_count > 0) .failure else .success;
+    const warnings: style.Role = if (tally.warning_count > 0) .warning else .success;
+    try out.print("files: {d}, ", .{tally.file_count});
+    try style.print(terminal, errors, "errors: {d}", .{tally.error_count});
+    try out.writeAll(", ");
+    try style.print(terminal, warnings, "warnings: {d}", .{tally.warning_count});
+    try out.writeByte('\n');
 
     for (std.enums.values(Rule)) |rule| {
         const finding_count = tally.by_rule.get(rule);
@@ -661,7 +676,7 @@ fn chooseIncluded(
 
 /// Checks the source. `args[0]` is the name of the program, then come the config
 /// and the paths.
-pub fn run(init: std.process.Init, args: []const [:0]const u8) !u8 {
+pub fn run(init: std.process.Init, args: []const [:0]const u8, mode: std.Io.Terminal.Mode) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
     if (args.len < 2) std.process.fatal("usage: lint <config.zon> [--default <path>]... [path...]", .{});
@@ -684,7 +699,7 @@ pub fn run(init: std.process.Init, args: []const [:0]const u8) !u8 {
     const out = &stdout.interface;
 
     var logged: std.ArrayList(Logged) = .empty;
-    const report: Report = .{ .terminal = out, .arena = arena, .logged = &logged };
+    const report: Report = .{ .terminal = out, .arena = arena, .logged = &logged, .mode = mode };
 
     var tally: Tally = .{};
     var file_arena: std.heap.ArenaAllocator = .init(init.gpa);
@@ -697,7 +712,7 @@ pub fn run(init: std.process.Init, args: []const [:0]const u8) !u8 {
     }
 
     if (usesLog(config.rules)) try writeLogFile(init.gpa, io, config.log_path, logged.items);
-    try writeSummary(tally, out);
+    try writeSummary(tally, .{ .writer = out, .mode = mode });
     if (tally.logged_count > 0) {
         try out.print("logged: {d}, see {s}\n", .{ tally.logged_count, config.log_path });
     }

@@ -84,19 +84,38 @@ fn readCommands(arena: Allocator, io: Io, output: []const u8) ![]const Command {
     var lines = std.mem.splitScalar(u8, output, '\n');
 
     while (lines.next()) |line| {
-        if (!std.mem.startsWith(u8, line, verbose_prefix)) {
+        const plain = try withoutColour(arena, line);
+        if (!std.mem.startsWith(u8, plain, verbose_prefix)) {
             // The text after the last newline is empty.
             if (lines.peek() == null and line.len == 0) continue;
             try Io.File.stderr().writeStreamingAll(io, line);
             try Io.File.stderr().writeStreamingAll(io, "\n");
             continue;
         }
-        const command = try parseLine(arena, try arena.dupe(u8, line)) orelse continue;
+        const command = try parseLine(arena, try arena.dupe(u8, plain)) orelse continue;
         if (!isTestCompile(command.argv)) continue;
         try commands.append(arena, try expandFiles(arena, io, command));
     }
 
     return commands.items;
+}
+
+/// `line` without its colour codes. With `CLICOLOR_FORCE`, `zig` colours the start
+/// of its `--verbose` lines, also in a pipe.
+pub fn withoutColour(arena: Allocator, line: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.findScalar(u8, line, '\x1b') == null) return line;
+
+    var plain: std.ArrayList(u8) = .empty;
+    var parts = std.mem.splitSequence(u8, line, "\x1b[");
+    try plain.appendSlice(arena, parts.first());
+    while (parts.next()) |part| {
+        // A code ends at its first byte from `@` to `~`.
+        var end: usize = 0;
+        while (end < part.len and (part[end] < '@' or part[end] > '~')) end += 1;
+        try plain.appendSlice(arena, part[@min(end + 1, part.len)..]);
+    }
+
+    return plain.items;
 }
 
 /// Reads a line such as `info(verbose): cd dir && NAME=value zig test ..`. Returns

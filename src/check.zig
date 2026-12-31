@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const zon = @import("stdx").zon;
 const commands = @import("commands.zig");
+const style = @import("style.zig");
 const zig_build = @import("zig_build.zig");
 
 const config_name = "toolsx.zon";
@@ -51,15 +52,15 @@ pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
     var failed: std.ArrayList([]const u8) = .empty;
     const checks = try chooseChecks(arena, names);
     for (checks) |check| {
-        try report(io, "== {s} ==\n", .{@tagName(check)});
+        try report(context, .heading, "== {s} ==", .{@tagName(check)});
         if (!try runner.passes(check)) try failed.append(arena, @tagName(check));
     }
     if (failed.items.len == 0) {
-        try report(io, "check: {d} of {d} passed\n", .{ checks.len, checks.len });
+        try report(context, .success, "check: {d} of {d} passed", .{ checks.len, checks.len });
 
         return 0;
     }
-    try report(io, "check: failed: {s}\n", .{try std.mem.join(arena, ", ", failed.items)});
+    try report(context, .failure, "check: failed: {s}", .{try std.mem.join(arena, ", ", failed.items)});
 
     return 1;
 }
@@ -115,10 +116,11 @@ pub fn chooseChecks(arena: Allocator, names: []const []const u8) Allocator.Error
     return checks;
 }
 
-fn report(io: Io, comptime format: []const u8, args: anytype) !void {
+fn report(context: commands.Context, role: style.Role, comptime format: []const u8, args: anytype) !void {
     var buffer: [512]u8 = undefined;
-    var stderr = Io.File.stderr().writerStreaming(io, &buffer);
-    try stderr.interface.print(format, args);
+    var stderr = Io.File.stderr().writerStreaming(context.init.io, &buffer);
+    try style.print(.{ .writer = &stderr.interface, .mode = context.color.err }, role, format, args);
+    try stderr.interface.writeByte('\n');
     try stderr.interface.flush();
 }
 

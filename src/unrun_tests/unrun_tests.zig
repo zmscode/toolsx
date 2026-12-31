@@ -11,6 +11,7 @@ const Allocator = std.mem.Allocator;
 const Ast = std.zig.Ast;
 const Io = std.Io;
 const project = @import("../project.zig");
+const style = @import("../style.zig");
 const zig_build = @import("../zig_build.zig");
 
 /// The largest source file that the tool reads.
@@ -445,8 +446,9 @@ pub fn writeReport(
     /// The files of the project, after `markRun` for each program.
     sources: []const Source,
     /// Where the report goes.
-    out: *Io.Writer,
-) Io.Writer.Error!usize {
+    terminal: Io.Terminal,
+) Io.Terminal.SetColorError!usize {
+    const out = terminal.writer;
     var file_count: usize = 0;
     var test_count: usize = 0;
     var missing_count: usize = 0;
@@ -464,22 +466,33 @@ pub fn writeReport(
         missing_count += missing;
 
         if (missing == source.tests.len and missing > 1) {
-            try out.print("{s}: error: none of its {d} tests runs. Import the file in a `test {{}}` block.\n", .{
-                source.path, missing,
-            });
+            try writeError(terminal, "{s}:", .{source.path});
+            try out.print(" none of its {d} tests runs. Import the file in a `test {{}}` block.\n", .{missing});
             continue;
         }
         for (source.tests, source.ran) |test_block, ran| {
-            if (!ran and !test_block.allowed) try writeMissing(out, source.path, test_block);
+            if (!ran and !test_block.allowed) try writeMissing(terminal, source.path, test_block);
         }
     }
-    try out.print("tests: {d}, files: {d}, never run: {d}\n", .{ test_count, file_count, missing_count });
+    const never: style.Role = if (missing_count > 0) .failure else .success;
+    try out.print("tests: {d}, files: {d}, ", .{ test_count, file_count });
+    try style.print(terminal, never, "never run: {d}", .{missing_count});
+    try out.writeByte('\n');
 
     return missing_count;
 }
 
-fn writeMissing(out: *Io.Writer, path: []const u8, test_block: Test) Io.Writer.Error!void {
-    try out.print("{s}:{d}: error: ", .{ path, test_block.line });
+/// Writes the place of a fault and the word `error:`.
+fn writeError(terminal: Io.Terminal, comptime format: []const u8, args: anytype) Io.Terminal.SetColorError!void {
+    try style.print(terminal, .place, format, args);
+    try terminal.writer.writeByte(' ');
+    try style.print(terminal, .failure, "error:", .{});
+}
+
+fn writeMissing(terminal: Io.Terminal, path: []const u8, test_block: Test) Io.Terminal.SetColorError!void {
+    const out = terminal.writer;
+    try writeError(terminal, "{s}:{d}:", .{ path, test_block.line });
+    try out.writeByte(' ');
 
     if (std.mem.startsWith(u8, test_block.leaf, "test.")) {
         try out.print("test \"{s}\"", .{test_block.leaf["test.".len..]});
@@ -533,7 +546,7 @@ fn isPathBefore(_: void, a: []const u8, b: []const u8) bool {
 
 /// Reads each file and finds its tests. A file that does not parse is reported
 /// and not checked: no program can hold it.
-fn readSources(arena: Allocator, io: Io, paths: []const []const u8, out: *Io.Writer) ![]const Source {
+fn readSources(arena: Allocator, io: Io, paths: []const []const u8, terminal: Io.Terminal) ![]const Source {
     var sources: std.ArrayList(Source) = .empty;
 
     for (paths) |path| {
@@ -541,7 +554,10 @@ fn readSources(arena: Allocator, io: Io, paths: []const []const u8, out: *Io.Wri
         const tests = findTests(arena, text) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ParseFailed, error.InvalidLiteral => {
-                try out.print("{s}: warning: not checked, does not parse\n", .{path});
+                try style.print(terminal, .place, "{s}:", .{path});
+                try terminal.writer.writeByte(' ');
+                try style.print(terminal, .warning, "warning:", .{});
+                try terminal.writer.writeAll(" not checked, does not parse\n");
                 continue;
             },
         };
@@ -608,7 +624,7 @@ fn listPrograms(
     arena: Allocator,
     gpa: Allocator,
     io: Io,
-    out: *Io.Writer,
+    terminal: Io.Terminal,
     built: zig_build.Result,
 ) !?[]const Program {
     const commands = built.commands;
@@ -631,13 +647,13 @@ fn listPrograms(
     for (listings) |*listing| group.async(io, listNames, .{ io, &permits, listing });
     try group.await(io);
 
-    return try readListings(arena, io, out, built, listings);
+    return try readListings(arena, io, terminal, built, listings);
 }
 
 fn readListings(
     arena: Allocator,
     io: Io,
-    out: *Io.Writer,
+    terminal: Io.Terminal,
     built: zig_build.Result,
     listings: []const Listing,
 ) !?[]const Program {
@@ -647,7 +663,8 @@ fn readListings(
         if (listing.failure) |failure| {
             // `zig build` already showed why a program does not compile.
             const reason = if (built.passed) failure else "See the errors of zig build above.";
-            try out.print("error: cannot list the tests of {s}. {s}\n", .{ root, reason });
+            try style.print(terminal, .failure, "error:", .{});
+            try terminal.writer.print(" cannot list the tests of {s}. {s}\n", .{ root, reason });
 
             return null;
         }
@@ -671,22 +688,23 @@ pub fn report(
     /// The system interface.
     io: Io,
     /// Where the report goes.
-    out: *Io.Writer,
+    terminal: Io.Terminal,
     /// The compile commands of the test programs.
     built: zig_build.Result,
     /// The directories and `.zig` files to check.
     paths: []const []const u8,
 ) !bool {
     if (built.commands.len == 0) {
-        try out.writeAll("error: no test program. Does the step run a test?\n");
+        try style.print(terminal, .failure, "error:", .{});
+        try terminal.writer.writeAll(" no test program. Does the step run a test?\n");
 
         return false;
     }
-    const programs = try listPrograms(arena, gpa, io, out, built) orelse return false;
-    const sources = try readSources(arena, io, try collectPaths(arena, io, paths), out);
+    const programs = try listPrograms(arena, gpa, io, terminal, built) orelse return false;
+    const sources = try readSources(arena, io, try collectPaths(arena, io, paths), terminal);
     for (programs) |program| try markRun(arena, sources, program);
 
-    return try writeReport(sources, out) == 0;
+    return try writeReport(sources, terminal) == 0;
 }
 
 test {

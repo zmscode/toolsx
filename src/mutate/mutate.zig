@@ -15,6 +15,7 @@ const sites = @import("sites.zig");
 const select = @import("select.zig");
 const memory = @import("memory.zig");
 const config_file = @import("config.zig");
+const style = @import("../style.zig");
 
 pub const usage =
     \\usage: toolsx mutate [options] [root.zig]
@@ -104,6 +105,8 @@ const Context = struct {
     arena: Allocator,
     io: Io,
     out: *Writer,
+    /// The colour mode of `out`.
+    color: Io.Terminal.Mode = .no_color,
     options: Options,
     /// Absolute paths.
     tree_dir: []const u8 = "",
@@ -122,9 +125,21 @@ const Context = struct {
     built_alone: usize = 0,
 };
 
+/// The output of a run, with its colour mode.
+fn terminalOf(context: *const Context) Io.Terminal {
+    return .{ .writer = context.out, .mode = context.color };
+}
+
+/// Writes what a mutant changes, as `before` -> `after`.
+fn writeChange(terminal: Io.Terminal, before: []const u8, after: []const u8) !void {
+    try style.print(terminal, .failure, "`{s}`", .{before});
+    try terminal.writer.writeAll(" -> ");
+    try style.print(terminal, .success, "`{s}`", .{after});
+}
+
 /// Runs mutation tests with `parsed`, from `parseOptions`. The caller can give a
 /// root and modules first.
-pub fn run(init: std.process.Init, parsed: Options) !u8 {
+pub fn run(init: std.process.Init, parsed: Options, color: Io.Terminal.Mode) !u8 {
     const arena = init.arena.allocator();
     var buffer: [4096]u8 = undefined;
     var stdout = Io.File.stdout().writerStreaming(init.io, &buffer);
@@ -133,6 +148,7 @@ pub fn run(init: std.process.Init, parsed: Options) !u8 {
         .arena = arena,
         .io = init.io,
         .out = &stdout.interface,
+        .color = color,
         .options = try complete(arena, init.io, parsed),
     };
     defer context.out.flush() catch {}; // The exit code already tells the failure.
@@ -332,7 +348,7 @@ fn mutate(context: *Context) !u8 {
     }
     // Stop before the build when there is nothing to run, as for a change to the documents.
     if (context.deselected.count() == id_count) {
-        try context.out.print("no mutants to run\n", .{});
+        try style.print(terminalOf(context), .note, "no mutants to run\n", .{});
         return 0;
     }
     context.history = try select.History.load(context.arena, context.io, try workFile(context, "history.tsv"));
@@ -611,6 +627,8 @@ fn buildArgs(context: *const Context, binary: []const u8) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     // The full reference trace shows which mutated line caused an error in `std`.
     try argv.appendSlice(arena, &.{ options.zig, "test", "--test-no-exec", "-lc", "-freference-trace=64" });
+    // The tool reads the errors, so `zig` must not colour them.
+    try argv.appendSlice(arena, &.{ "--color", "off" });
     try argv.appendSlice(arena, &.{ "-fno-ubsan-rt", "--test-runner" });
     try argv.append(arena, try std.fs.path.join(arena, &.{ context.work_dir, "runner.zig" }));
     try argv.append(arena, try std.fmt.allocPrint(arena, "-femit-bin={s}", .{binary}));
@@ -904,7 +922,8 @@ fn baseline(context: *Context, id_count: u32) !?[]Test {
                 // The mutant runs must not run these tests at the same time either.
                 context.options.jobs = 1;
                 context.options.builds = 1;
-                try context.out.print("Some tests fail when they run at the same time. The tool runs one at a time.\n", .{});
+                const why = "Some tests fail when they run at the same time. The tool runs one at a time.\n";
+                try style.print(terminalOf(context), .warning, why, .{});
             }
             return tests;
         }
@@ -913,7 +932,8 @@ fn baseline(context: *Context, id_count: u32) !?[]Test {
         jobs = 1;
     }
 
-    try context.out.print("These tests fail with no mutant. Each test runs alone, in its own process.\n", .{});
+    const what = "These tests fail with no mutant. Each test runs alone, in its own process.\n";
+    try style.print(terminalOf(context), .failure, what, .{});
     for (failures) |name| try context.out.print("  {s}\n", .{name});
 
     return null;
@@ -1355,9 +1375,11 @@ fn listMutants(context: *Context, sources: []const Source) !u8 {
     var count: usize = 0;
     for (sources) |source| {
         for (source.generated.mutants) |mutant| {
-            try context.out.print("{s}:{d}:{d}: {t} `{s}` -> `{s}`\n", .{
-                source.path, mutant.line, mutant.column, mutant.kind, mutant.before, mutant.after,
-            });
+            const terminal = terminalOf(context);
+            try style.print(terminal, .place, "{s}:{d}:{d}:", .{ source.path, mutant.line, mutant.column });
+            try context.out.print(" {t} ", .{mutant.kind});
+            try writeChange(terminal, mutant.before, mutant.after);
+            try context.out.writeByte('\n');
         }
         count += source.generated.mutants.len;
     }
@@ -1410,9 +1432,14 @@ fn printSurvivors(context: *const Context, sources: []const Source, outcomes: st
             const outcome = outcomes.get(mutant.id) orelse continue;
             if (outcome.status != .passed) continue;
             const note = if (outcome.same_value) "   (no test gives a different value)" else "";
-            try context.out.print("  {s}:{d}:{d}: `{s}` -> `{s}`   {s}{s}\n", .{
-                source.path, mutant.line, mutant.column, mutant.before, mutant.after, mutant.line_text, note,
-            });
+            const terminal = terminalOf(context);
+            try context.out.writeAll("  ");
+            try style.print(terminal, .place, "{s}:{d}:{d}:", .{ source.path, mutant.line, mutant.column });
+            try context.out.writeByte(' ');
+            try writeChange(terminal, mutant.before, mutant.after);
+            try context.out.print("   {s}", .{mutant.line_text});
+            try style.print(terminal, .note, "{s}", .{note});
+            try context.out.writeByte('\n');
         }
     }
 }
@@ -1435,26 +1462,35 @@ fn report(
     try out.print("files: {d}, tests: {d}, mutants: {d}, selected: {d}, built alone: {d}, invalid: {d}\n", .{
         sources.len, tests.len, id_count, selected, context.built_alone, totals.get(.invalid),
     });
-    try out.print("caught: {d} (failed {d}, crashed {d}, timeout {d}, memory {d})\n", .{
-        caught,               totals.get(.failed), totals.get(.crashed),
-        totals.get(.timeout), totals.get(.memory),
+    const terminal = terminalOf(context);
+    try style.print(terminal, .success, "caught: {d}", .{caught});
+    try out.print(" (failed {d}, crashed {d}, timeout {d}, memory {d})\n", .{
+        totals.get(.failed), totals.get(.crashed), totals.get(.timeout), totals.get(.memory),
     });
-    try out.print("survived: {d} ({d} with no different value), not reached: {d}\n", .{
-        survived, countSame(outcomes), totals.get(.not_reached),
-    });
+    const left: style.Role = if (survived > 0) .failure else .success;
+    try style.print(terminal, left, "survived: {d}", .{survived});
+    try out.print(" ({d} with no different value), ", .{countSame(outcomes)});
+    const not_reached = totals.get(.not_reached);
+    const missed: style.Role = if (not_reached > 0) .warning else .success;
+    try style.print(terminal, missed, "not reached: {d}", .{not_reached});
+    try out.writeByte('\n');
     if (context.stopped_builds > 0) {
-        try out.print("builds stopped at a limit: {d}, counted as invalid\n", .{context.stopped_builds});
+        const stopped = "builds stopped at a limit: {d}, counted as invalid\n";
+        try style.print(terminal, .warning, stopped, .{context.stopped_builds});
     }
     if (caught + survived > 0) {
         const score = 100.0 * @as(f64, @floatFromInt(caught)) / @as(f64, @floatFromInt(caught + survived));
-        try out.print("score: {d:.1}% of the mutants that a test reaches\n", .{score});
+        const role: style.Role = if (survived == 0) .success else .warning;
+        try style.print(terminal, role, "score: {d:.1}% of the mutants that a test reaches\n", .{score});
     }
     const overlap = if (times.together) " at the same time" else "";
     try out.print("time (ms): copy {d}, build {d} ({d} rounds), baseline {d}, run {d}, alone {d}{s}\n", .{
         times.copy, times.build, times.build_rounds, times.baseline, times.run, times.alone, overlap,
     });
     if (survived > 0) {
-        try out.print("\nsurvived:\n", .{});
+        try out.writeByte('\n');
+        try style.print(terminal, .heading, "survived:", .{});
+        try out.writeByte('\n');
         try printSurvivors(context, sources, outcomes);
     }
 }

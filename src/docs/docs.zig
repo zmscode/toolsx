@@ -20,6 +20,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
+const style = @import("../style.zig");
 /// What the server serves, and how.
 pub const Args = struct {
     /// The directory with the pages.
@@ -108,7 +109,12 @@ pub fn serve(init: std.process.Init, args: Args) !void {
     const url = try std.fmt.bufPrint(&url_buffer, "http://127.0.0.1:{d}/", .{port});
 
     var out = Io.File.stdout().writerStreaming(io, &.{});
-    try out.interface.print("docs: {s} (Ctrl-C stops the server)\n", .{url});
+    const color = try style.Modes.detect(io, init.environ_map);
+    const terminal: Io.Terminal = .{ .writer = &out.interface, .mode = color.out };
+    try out.interface.writeAll("docs: ");
+    try style.print(terminal, .heading, "{s}", .{url});
+    try style.print(terminal, .note, " (Ctrl-C stops the server)", .{});
+    try out.interface.writeByte('\n');
 
     var group: Io.Group = .init;
     defer group.cancel(io);

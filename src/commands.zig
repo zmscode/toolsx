@@ -7,6 +7,7 @@ const docs_tool = @import("docs/docs.zig");
 const lint_tool = @import("lint/lint.zig");
 const mutate_tool = @import("mutate/mutate.zig");
 const project = @import("project.zig");
+const style = @import("style.zig");
 const unrun_tool = @import("unrun_tests/unrun_tests.zig");
 const zig_build = @import("zig_build.zig");
 
@@ -19,6 +20,8 @@ pub const Context = struct {
     init: std.process.Init,
     /// The compiler.
     zig: []const u8 = "zig",
+    /// The colour modes of the output.
+    color: style.Modes = .{},
 };
 
 /// The arguments before `--`, and the arguments after it.
@@ -95,10 +98,19 @@ pub fn fmtCheck(context: Context, args: []const [:0]const u8) !u8 {
     const output = try std.process.run(context.init.gpa, io, .{ .argv = argv.items });
     defer context.init.gpa.free(output.stdout);
     defer context.init.gpa.free(output.stderr);
-    try Io.File.stdout().writeStreamingAll(io, output.stdout);
+    var buffer: [1024]u8 = undefined;
+    var stdout = Io.File.stdout().writerStreaming(io, &buffer);
+    const terminal: Io.Terminal = .{ .writer = &stdout.interface, .mode = context.color.out };
+    var files = std.mem.tokenizeScalar(u8, output.stdout, '\n');
+    while (files.next()) |file| {
+        try style.print(terminal, .warning, "{s}", .{file});
+        try stdout.interface.writeByte('\n');
+    }
+    try stdout.interface.flush();
     try Io.File.stderr().writeStreamingAll(io, output.stderr);
     if (output.term == .exited and output.term.exited == 0) return 0;
-    try Io.File.stderr().writeStreamingAll(io, "error: run `zig fmt` on these files.\n");
+    const rest = " run `zig fmt` on these files.\n";
+    try style.writeLabel(io, .stderr(), context.color.err, .failure, "error:", rest);
 
     return 1;
 }
@@ -108,7 +120,7 @@ pub fn lint(context: Context, args: []const [:0]const u8) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     if (hasHelp(args)) {
-        try Io.File.stdout().writeStreamingAll(io, lint_usage);
+        try style.writeUsage(io, .stdout(), context.color.out, lint_usage);
 
         return 0;
     }
@@ -132,7 +144,7 @@ pub fn lint(context: Context, args: []const [:0]const u8) !u8 {
     }
     try argv.appendSlice(arena, given.items);
 
-    return lint_tool.run(context.init, argv.items);
+    return lint_tool.run(context.init, argv.items, context.color.out);
 }
 
 const lint_usage =
@@ -167,12 +179,15 @@ pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8)
     const io = context.init.io;
     if (!hasBuildFile(io)) std.process.fatal("there is no build.zig here, so there are no test programs", .{});
 
-    var buffer: [256]u8 = undefined;
-    var stderr = Io.File.stderr().writerStreaming(io, &buffer);
-    try stderr.interface.print("toolsx: zig build {s}\n", .{step});
-    try stderr.interface.flush();
+    const line = try std.fmt.allocPrint(arena, "toolsx: zig build {s}", .{step});
+    try style.writeLabel(io, .stderr(), context.color.err, .note, line, "\n");
 
-    return zig_build.run(arena, context.init.gpa, io, context.zig, step, extra);
+    var args: std.ArrayList([:0]const u8) = .empty;
+    // The output of `zig` goes to a pipe here, so `zig` needs to be told.
+    if (context.color.err != .no_color) try args.appendSlice(arena, &.{ "--color", "on" });
+    try args.appendSlice(arena, extra);
+
+    return zig_build.run(arena, context.init.gpa, io, context.zig, step, args.items);
 }
 
 fn hasBuildFile(io: Io) bool {
@@ -190,10 +205,13 @@ pub fn reportUnrun(context: Context, built: zig_build.Result) !bool {
 
     var buffer: [4096]u8 = undefined;
     var stdout = Io.File.stdout().writerStreaming(io, &buffer);
-    const out = &stdout.interface;
-    const passed = try unrun_tool.report(arena, context.init.gpa, io, out, built, paths);
-    if (!built.passed) try out.writeAll("note: zig build failed, so this result can be incomplete.\n");
-    try out.flush();
+    const terminal: Io.Terminal = .{ .writer = &stdout.interface, .mode = context.color.out };
+    const passed = try unrun_tool.report(arena, context.init.gpa, io, terminal, built, paths);
+    if (!built.passed) {
+        try style.print(terminal, .warning, "note:", .{});
+        try stdout.interface.writeAll(" zig build failed, so this result can be incomplete.\n");
+    }
+    try stdout.interface.flush();
 
     return passed;
 }
@@ -203,7 +221,7 @@ pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     if (hasHelp(args)) {
-        try Io.File.stdout().writeStreamingAll(io, mutate_tool.usage);
+        try style.writeUsage(io, .stdout(), context.color.out, mutate_tool.usage);
 
         return 0;
     }
@@ -226,7 +244,7 @@ pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, options.zig, "zig")) options.zig = context.zig;
     if (options.modules.items.len == 0 and !options.list) try addBuildModules(context, &options);
 
-    return mutate_tool.run(context.init, options);
+    return mutate_tool.run(context.init, options, context.color.out);
 }
 
 /// Adds the modules that the root imports, from the test program of the project

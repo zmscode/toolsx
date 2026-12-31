@@ -33,6 +33,9 @@ toolsx check
 
 `toolsx <command> --help` shows the options of a command.
 
+On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
+`CLICOLOR_FORCE=1` keeps it in a pipe or a file.
+
 ## The project
 
 - `test` and `unrun-tests` need a `build.zig` with a `test` step. For a step with a

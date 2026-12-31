@@ -210,7 +210,7 @@ test "reports each test that never runs, and counts them" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
 
-    try testing.expectEqual(4, try unrun.writeReport(&sources, &out.writer));
+    try testing.expectEqual(4, try unrun.writeReport(&sources, .{ .writer = &out.writer, .mode = .no_color }));
     try testing.expectEqualStrings(
         \\src/some.zig:7: error: test "gone" never runs. Import its file or name its type in a `test {}` block.
         \\src/some.zig:11: error: test {} never runs. Import its file or name its type in a `test {}` block.
