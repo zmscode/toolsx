@@ -19,6 +19,7 @@ const usage =
     \\  lint [path...]     check the source against toolsx.zon, or the default rules
     \\  tests              run the tests, and fail when one never runs
     \\  mutate [root.zig]  run mutation tests
+    \\  bench [command...] run programs many times and show their times
     \\  docs [root.zig]    build the API pages, serve them and open them
     \\  init               make toolsx.zon with each setting
     \\
@@ -34,7 +35,7 @@ const usage =
     \\
 ;
 
-const Command = enum { check, lint, tests, mutate, docs, init, help };
+const Command = enum { check, lint, tests, mutate, bench, docs, init, help };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -94,6 +95,7 @@ fn run(context: commands.Context, command: Command, args: []const [:0]const u8) 
         .lint => return commands.lint(context, args, .standalone),
         .tests => return commands.testsCommand(context, args),
         .mutate => return commands.mutate(context, args, .standalone, null),
+        .bench => return commands.bench(context, args),
         .docs => return commands.docs(context, args),
         .init => return commands.initConfig(context, args),
         .help => try style.writeUsage(context.init.io, .stdout(), context.color.out, usage),
@@ -109,6 +111,7 @@ fn parseCommand(text: []const u8) ?Command {
 }
 
 test {
+    _ = @import("bench/bench.zig");
     _ = @import("check.zig");
     _ = @import("style.zig");
     _ = @import("commands.zig");

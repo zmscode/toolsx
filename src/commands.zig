@@ -3,7 +3,10 @@
 const std = @import("std");
 const Io = std.Io;
 const flags = @import("stdx").flags;
+const shell = @import("stdx").shell;
+const bench_tool = @import("bench/bench.zig");
 const config_file = @import("config.zig");
+const BenchConfig = @import("bench/config.zig").Config;
 const docs_tool = @import("docs/docs.zig");
 const lint_tool = @import("lint/lint.zig");
 const mutate_tool = @import("mutate/mutate.zig");
@@ -171,6 +174,82 @@ fn chooseStep(context: Context, given: ?[]const u8) ![]const u8 {
 /// The `toolsx.zon` of the project, or the defaults.
 fn loadConfig(context: Context) !config_file.Config {
     return config_file.load(context.init.arena.allocator(), context.init.io, .cwd(), null);
+}
+
+/// The flags of `toolsx bench`.
+const BenchFlags = struct {
+    /// The measured runs of each benchmark.
+    runs: ?u32 = null,
+    /// The runs of each benchmark before the measured runs.
+    warmup: ?u32 = null,
+    /// A run that takes longer is stopped.
+    timeout: ?Io.Duration = null,
+    /// Where the output of the programs goes.
+    output: bench_tool.Output = .ignore,
+    positional: struct { commands: []const []const u8 = &.{} },
+
+    pub const about = "Runs each command many times and shows its time. A command is one argument, " ++
+        "such as 'zig version'. Without one, it runs the benchmarks of toolsx.zon. " ++
+        "With a timeout, Ctrl+C may not stop the program that runs.";
+};
+
+/// `toolsx bench`.
+pub fn bench(context: Context, args: []const [:0]const u8) !u8 {
+    const parsed = parseFlags(BenchFlags, context, "toolsx bench", args);
+    const settings = (try loadConfig(context)).tools.bench;
+    const runs = parsed.runs orelse settings.runs orelse bench_tool.runs_default;
+    const warmup_runs = parsed.warmup orelse settings.warmup_runs;
+    if (runs == 0 or runs > bench_tool.runs_max or warmup_runs > bench_tool.runs_max) {
+        std.log.err("runs must be 1 to {d}, and warmup runs 0 to {d}", .{ bench_tool.runs_max, bench_tool.runs_max });
+
+        return 2;
+    }
+    const given = parsed.positional.commands;
+    const targets = if (given.len > 0) try commandTargets(context, given) else try configTargets(context, settings);
+    if (targets.len == 0) {
+        std.log.err("give a command, or list benchmarks in .tools.bench of {s}", .{config_file.file_name});
+
+        return 2;
+    }
+    const seconds: ?Io.Duration = if (settings.timeout_seconds) |count| .fromSeconds(count) else null;
+
+    return bench_tool.run(context.init, targets, .{
+        .runs = runs,
+        .warmup_runs = warmup_runs,
+        .alternate_runs = settings.alternate_runs,
+        .timeout = parsed.timeout orelse seconds,
+        .output = parsed.output,
+    }, context.color);
+}
+
+/// The commands of the command line. Each one runs where the user is.
+fn commandTargets(context: Context, commands: []const []const u8) ![]const bench_tool.Target {
+    const arena = context.init.arena.allocator();
+    const directory: ?[]const u8 = if (context.from.len > 0) context.from else null;
+    const targets = try arena.alloc(bench_tool.Target, commands.len);
+    for (targets, commands) |*target, command| {
+        // The words live as long as the arena.
+        const words = shell.split(arena, .posix, command) catch |err| {
+            if (err == error.Unterminated) std.process.fatal("a quote has no end: {s}", .{command});
+
+            return err;
+        };
+        if (words.items.len == 0) std.process.fatal("a command is empty", .{});
+        target.* = .{ .name = command, .argv = words.items, .directory = directory };
+    }
+
+    return targets;
+}
+
+/// The benchmarks of `toolsx.zon`. Each one runs in the root of the project.
+fn configTargets(context: Context, settings: BenchConfig) ![]const bench_tool.Target {
+    const targets = try context.init.arena.allocator().alloc(bench_tool.Target, settings.benchmarks.len);
+    for (targets, settings.benchmarks) |*target, benchmark| {
+        if (benchmark.argv.len == 0) std.process.fatal("the benchmark {s} has no argv", .{benchmark.name});
+        target.* = .{ .name = benchmark.name, .argv = benchmark.argv };
+    }
+
+    return targets;
 }
 
 /// The flags of `toolsx tests`.

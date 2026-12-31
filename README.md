@@ -22,14 +22,15 @@ Run it in the directory of a project, or add `-C <dir>`.
 toolsx check
 ```
 
-| Command              | What it does                                                   |
-| -------------------- | -------------------------------------------------------------- |
-| `toolsx check`       | Runs `lint` and `tests`                                        |
-| `toolsx lint`        | Checks the source against the [lint rules](src/lint/lint.md)   |
-| `toolsx tests`       | Runs the tests, and fails when a [test never runs](src/unrun_tests/unrun_tests.md) |
-| `toolsx mutate`      | Runs [mutation tests](src/mutate/mutate.md)                    |
-| `toolsx docs`        | Builds the API pages, serves them and opens them               |
-| `toolsx init`        | Makes [`toolsx.zon`](#toolsxzon)                               |
+| Command         | What it does                                                                       |
+| --------------- | ---------------------------------------------------------------------------------- |
+| `toolsx check`  | Runs `lint` and `tests`                                                            |
+| `toolsx lint`   | Checks the source against the [lint rules](src/lint/lint.md)                       |
+| `toolsx tests`  | Runs the tests, and fails when a [test never runs](src/unrun_tests/unrun_tests.md) |
+| `toolsx mutate` | Runs [mutation tests](src/mutate/mutate.md)                                        |
+| `toolsx docs`   | Builds the API pages, serves them and opens them                                   |
+| `toolsx bench`  | [Times programs](src/bench/bench.md) and compares them                             |
+| `toolsx init`   | Makes [`toolsx.zon`](#toolsxzon)                                                   |
 
 `toolsx <command> --help` shows the options of a command.
 
@@ -42,13 +43,14 @@ On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
 it with a `build.zig` or a `build.zig.zon`. Without one, it works on the current
 directory. A path that you give is relative to where you are.
 
-| Command        | What it needs                                |
-| -------------- | -------------------------------------------- |
-| `lint`         | Nothing                                      |
-| `tests`        | A `build.zig` with a `test` step              |
-| `mutate`       | A root file, such as `src/root.zig`          |
-| `docs`         | A root file                                  |
-| `init`         | A `build.zig` and a `build.zig.zon`           |
+| Command  | What it needs                       |
+| -------- | ----------------------------------- |
+| `lint`   | Nothing                             |
+| `tests`  | A `build.zig` with a `test` step    |
+| `mutate` | A root file, such as `src/root.zig` |
+| `docs`   | A root file                         |
+| `bench`  | Nothing                             |
+| `init`   | A `build.zig` and a `build.zig.zon` |
 
 - `check` skips `tests` when there is no `build.zig`. It fails when you name `tests`.
 - For a test step with a different name, add `--step=<name>`.
@@ -80,18 +82,19 @@ One file holds the settings. A project needs it only to change a default.
 
 `.project` holds the facts that more than one tool reads:
 
-| Setting               | What it is                                    |
-| --------------------- | --------------------------------------------- |
-| `.root_source_file`   | The root file for `mutate` and `docs`          |
-| `.test_step_name`     | The `zig build` step that runs the tests      |
-| `.excluded_paths`     | Files and directories that no tool checks     |
+| Setting             | What it is                                |
+| ------------------- | ----------------------------------------- |
+| `.root_source_file` | The root file for `mutate` and `docs`     |
+| `.test_step_name`   | The `zig build` step that runs the tests  |
+| `.excluded_paths`   | Files and directories that no tool checks |
 
 No tool checks `.zig-cache`, `zig-out`, `zig-pkg` or `vendor`. `.excluded_paths`
 adds to this list.
 
 `.tools` holds a section for each tool: `.check`, `.lint` (see the
 [rules](src/lint/lint.md#config-file)), `.mutate` (see the
-[mutation settings](src/mutate/mutate.md#config-file)) and `.docs`.
+[mutation settings](src/mutate/mutate.md#config-file)), `.docs` and `.bench` (see
+[bench](src/bench/bench.md#config-file)).
 
 In `check`, `lint` and `mutate` use their own section, which is
 `.same_as_standalone`. An `.override` replaces only the settings that it gives.

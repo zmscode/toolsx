@@ -1,0 +1,201 @@
+//! Tells on standard error what `toolsx bench` does. On a terminal, one line
+//! changes while a program runs. In a pipe, it writes a line from time to time.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const draw = @import("stdx").Io.Terminal.draw;
+const bench = @import("bench.zig");
+const report = @import("report.zig");
+const style = @import("../style.zig");
+
+/// The time between two drawings of the line.
+const draw_interval: Io.Duration = .fromMilliseconds(100);
+/// A pipe gets a line at this interval, so that a long run does not look stuck.
+const pipe_interval_ns = 10 * std.time.ns_per_s;
+/// A run is slow when it passes this time and this multiple of the usual time.
+const slow_ns = 10 * std.time.ns_per_s;
+const slow_factor = 3;
+
+/// The run that is in progress.
+pub const Current = struct {
+    benchmark_index: u32,
+    name: []const u8,
+    warmup: bool,
+    run_number: u32,
+    run_count: u32,
+};
+
+/// The mean time of the runs of one benchmark.
+const Usual = struct { total_ns: u64 = 0, count: u64 = 0 };
+
+/// The state that the measurement and the drawing task share.
+pub const Progress = struct {
+    io: Io,
+    mode: Io.Terminal.Mode,
+    /// A terminal that the measured program does not write to.
+    live: bool,
+    usual: []Usual,
+    step_count: usize,
+    done_count: usize = 0,
+    start: Io.Timestamp,
+    run_start: Io.Timestamp,
+    current: ?Current = null,
+    /// When a pipe got its last line.
+    last_line_ns: u64 = 0,
+    slow_told: bool = false,
+    frame: usize = 0,
+    mutex: Io.Mutex = .init,
+    task: ?Io.Future(void) = null,
+
+    pub fn init(
+        /// Owns the memory of the progress.
+        arena: Allocator,
+        io: Io,
+        /// The colour mode of standard error.
+        mode: Io.Terminal.Mode,
+        benchmark_count: usize,
+        step_count: usize,
+        /// The measured program writes to the terminal too.
+        shared_output: bool,
+    ) !Progress {
+        const usual = try arena.alloc(Usual, benchmark_count);
+        @memset(usual, .{});
+        const now: Io.Timestamp = .now(io, .awake);
+
+        return .{
+            .io = io,
+            .mode = mode,
+            .live = !shared_output and try Io.File.stderr().isTty(io),
+            .usual = usual,
+            .step_count = step_count,
+            .start = now,
+            .run_start = now,
+        };
+    }
+
+    /// Starts the task that draws. Without threads, the line changes only
+    /// between runs.
+    pub fn startDrawing(progress: *Progress) void {
+        progress.task = progress.io.concurrent(drawLoop, .{progress}) catch null;
+    }
+
+    /// Stops the task and removes the line.
+    pub fn stop(progress: *Progress) void {
+        if (progress.task) |*task| task.cancel(progress.io);
+        progress.task = null;
+        // The report follows, so a failed write has no better place to go.
+        if (progress.live) progress.writeText("\r\x1b[2K") catch {};
+    }
+
+    pub fn started(progress: *Progress, current: Current) !void {
+        progress.mutex.lockUncancelable(progress.io);
+        defer progress.mutex.unlock(progress.io);
+        const new_phase = if (progress.current) |last| last.warmup != current.warmup else true;
+        progress.current = current;
+        progress.run_start = .now(progress.io, .awake);
+        progress.slow_told = false;
+        if (progress.live) return progress.drawLine();
+        if (new_phase) try progress.writeLine(current);
+    }
+
+    pub fn finished(progress: *Progress, benchmark_index: u32, wall_ns: u64) !void {
+        progress.mutex.lockUncancelable(progress.io);
+        defer progress.mutex.unlock(progress.io);
+        progress.usual[benchmark_index].total_ns += wall_ns;
+        progress.usual[benchmark_index].count += 1;
+        progress.done_count += 1;
+    }
+
+    pub fn failed(progress: *Progress, name: []const u8, failure: bench.Failure) !void {
+        progress.mutex.lockUncancelable(progress.io);
+        defer progress.mutex.unlock(progress.io);
+        progress.done_count += 1;
+        var buffer: [512]u8 = undefined;
+        var writer = Io.File.stderr().writerStreaming(progress.io, &buffer);
+        const terminal: Io.Terminal = .{ .writer = &writer.interface, .mode = progress.mode };
+        if (progress.live) try writer.interface.writeAll("\r\x1b[2K");
+        try style.print(terminal, .failure, "error:", .{});
+        try writer.interface.print(" {s} ", .{name});
+        try report.writeFailure(&writer.interface, failure);
+        try writer.interface.writeByte('\n');
+        try writer.interface.flush();
+    }
+
+    fn drawLoop(progress: *Progress) void {
+        // The caller cancels this task, which ends the sleep.
+        while (true) {
+            progress.io.sleep(draw_interval, .awake) catch return;
+            progress.mutex.lockUncancelable(progress.io);
+            defer progress.mutex.unlock(progress.io);
+            // A line of progress that cannot be written does not stop the work.
+            progress.tick() catch {};
+        }
+    }
+
+    fn tick(progress: *Progress) !void {
+        const current = progress.current orelse return;
+        progress.frame += 1;
+        const run_ns = progress.since(progress.run_start);
+        if (!progress.slow_told and progress.isSlow(current.benchmark_index, run_ns)) {
+            progress.slow_told = true;
+            if (!progress.live) try progress.writeLine(current);
+        }
+        if (progress.live) return progress.drawLine();
+        if (progress.since(progress.start) - progress.last_line_ns >= pipe_interval_ns) {
+            try progress.writeLine(current);
+        }
+    }
+
+    fn isSlow(progress: *const Progress, benchmark_index: u32, run_ns: u64) bool {
+        const usual = progress.usual[benchmark_index];
+        if (usual.count == 0) return run_ns >= slow_ns;
+
+        return run_ns >= slow_ns and run_ns >= slow_factor * (usual.total_ns / usual.count);
+    }
+
+    fn since(progress: *const Progress, from: Io.Timestamp) u64 {
+        return @intCast(@max(from.durationTo(.now(progress.io, .awake)).nanoseconds, 0));
+    }
+
+    fn drawLine(progress: *Progress) !void {
+        const current = progress.current orelse return;
+        var buffer: [1024]u8 = undefined;
+        var writer = Io.File.stderr().writerStreaming(progress.io, &buffer);
+        try writer.interface.writeAll("\r\x1b[2K");
+        try writer.interface.print("{s} ", .{draw.Spinner.dots.frame(progress.frame)});
+        try progress.describe(&writer.interface, current);
+        try writer.interface.flush();
+    }
+
+    fn writeLine(progress: *Progress, current: Current) !void {
+        progress.last_line_ns = progress.since(progress.start);
+        var buffer: [1024]u8 = undefined;
+        var writer = Io.File.stderr().writerStreaming(progress.io, &buffer);
+        try progress.describe(&writer.interface, current);
+        try writer.interface.writeByte('\n');
+        try writer.interface.flush();
+    }
+
+    fn describe(progress: *const Progress, writer: *Io.Writer, current: Current) !void {
+        const phase = if (current.warmup) "warmup " else "measure";
+        const elapsed_ns = progress.since(progress.start);
+        try writer.print("{s}  {s}  run {d}/{d}  ", .{ phase, current.name, current.run_number, current.run_count });
+        try report.writeDuration(writer, elapsed_ns);
+        try writer.writeAll(" elapsed");
+        if (progress.done_count > 0) {
+            const left = progress.step_count - progress.done_count;
+            try writer.writeAll(", about ");
+            try report.writeDuration(writer, elapsed_ns / progress.done_count * left);
+            try writer.writeAll(" left");
+        }
+        if (progress.slow_told) {
+            try writer.writeAll("  slow: this run takes ");
+            try report.writeDuration(writer, progress.since(progress.run_start));
+        }
+    }
+
+    fn writeText(progress: *Progress, text: []const u8) !void {
+        try Io.File.stderr().writeStreamingAll(progress.io, text);
+    }
+};

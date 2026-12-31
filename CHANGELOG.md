@@ -5,6 +5,8 @@
 ### Added
 
 - `docs/ideas.md`, the list of ideas.
+- `toolsx bench`, which runs commands many times, shows their times and compares
+  them.
 - `toolsx`, one command line program for the tools that were in `stdx`: `check`,
   `lint`, `tests`, `mutate` and `docs`. A project needs no change
   to use them.

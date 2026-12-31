@@ -56,7 +56,7 @@ test "a tool that is the same as standalone keeps its section in check" {
 
 test "a misspelled or unbuilt name is an error" {
     try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tool = .{} }"));
-    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tools = .{ .bench = .{} } }"));
+    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tools = .{ .profile = .{} } }"));
     try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tools = .{ .mutate = .{ .jobs = 3 } } }"));
 }
 

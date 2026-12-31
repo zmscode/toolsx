@@ -8,6 +8,7 @@ const zon = @import("stdx").zon;
 const lint = @import("lint/lint.zig");
 const mutate = @import("mutate/config.zig");
 const docs = @import("docs/config.zig");
+const bench = @import("bench/config.zig");
 const project = @import("project.zig");
 
 /// The name of the config file, in the directory of the project.
@@ -62,6 +63,7 @@ pub const Config = struct {
         lint: lint.Config = .{},
         mutate: mutate.Config = .{},
         docs: docs.Config = .{},
+        bench: bench.Config = .{},
     } = .{},
 
     /// The settings of `lint` for this caller.
@@ -165,6 +167,19 @@ pub const template =
     \\            // .build_optimize_mode = .debug,
     \\            // The run fails below this share of caught mutants. null sets no limit.
     \\            // .caught_mutants_percent_min = null,
+    \\        },
+    \\
+    \\        .bench = .{
+    \\            // The measured runs of each benchmark. null means 10.
+    \\            // .runs = null,
+    \\            // .warmup_runs = 0,
+    \\            // Run the benchmarks in turns, not one after the other.
+    \\            // .alternate_runs = true,
+    \\            // null sets no limit.
+    \\            // .timeout_seconds = null,
+    \\            // Each one is a name and the words of a command, such as
+    \\            //     .{ .name = "help", .argv = .{ "zig", "help" } },
+    \\            // .benchmarks = .{},
     \\        },
     \\
     \\        .docs = .{
