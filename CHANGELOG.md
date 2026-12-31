@@ -4,6 +4,7 @@
 
 ### Added
 
+- `docs/ideas.md`, the list of ideas.
 - `toolsx`, one command line program for the tools that were in `stdx`: `check`,
   `fmt-check`, `lint`, `unrun-tests`, `mutate` and `docs`. A project needs no change
   to use them.
