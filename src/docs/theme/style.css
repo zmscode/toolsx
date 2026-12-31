@@ -1,0 +1,475 @@
+/* The look of ~/Projects/zig-patterns and zig-docs, on the pages that Zig makes.
+   The colours, the fonts, the sidebar and the top bar follow their style.css. */
+@font-face {
+	font-family: "Martian Grotesk";
+	font-weight: 400;
+	src: url(/fonts/grotesk-regular.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Martian Grotesk";
+	font-weight: 700;
+	src: url(/fonts/grotesk-bold.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Martian Mono";
+	font-weight: 400;
+	src: url(/fonts/mono-regular.woff2) format("woff2");
+}
+@font-face {
+	font-family: "Martian Mono";
+	font-weight: 700;
+	src: url(/fonts/mono-bold.woff2) format("woff2");
+}
+
+:root {
+	color-scheme: dark;
+	--canvas: #262427;
+	--panel: #1c1b1c;
+	--code-bg: #1e1c1f;
+	--raised: #322e32;
+	--ink: #fcfcfc;
+	--muted: #bcbcbc;
+	--line: #454045;
+	--accent: #ffca58;
+	--blue: #49cae4;
+	--kw: #ff8787;
+	--str: #ffd271;
+	--num: #aea3e6;
+	--fn: #c6e472;
+	--type: #aee8f4;
+	--builtin: #64d2e8;
+	--comment: #9d979d;
+	--err: #ff7272;
+	--member: #ffb27a;
+	--sans: "Martian Grotesk", Arial, sans-serif;
+	--mono: "Martian Mono", ui-monospace, Menlo, monospace;
+	--side: 290px;
+}
+:root[data-theme="gruvbox"] {
+	--canvas: #282828;
+	--panel: #1d2021;
+	--code-bg: #1d2021;
+	--raised: #3c3836;
+	--ink: #ebdbb2;
+	--muted: #bdae93;
+	--line: #504945;
+	--accent: #fabd2f;
+	--blue: #83a598;
+	--kw: #fb4934;
+	--str: #b8bb26;
+	--num: #d3869b;
+	--fn: #8ec07c;
+	--type: #fabd2f;
+	--builtin: #fe8019;
+	--comment: #a89984;
+	--err: #fb4934;
+	--member: #83a598;
+}
+
+/* `:root` before a selector beats the dark-mode rules of the Zig page. */
+:root body {
+	margin: 0;
+	padding: 56px 2em 4em calc(var(--side) + 2em);
+	background: var(--canvas);
+	color: var(--ink);
+	font-family: var(--sans);
+	font-size: 15px;
+	line-height: 1.5;
+}
+:root a,
+:root code a {
+	color: var(--blue);
+}
+:root code,
+:root pre,
+:root kbd {
+	font-family: var(--mono);
+}
+:root pre {
+	padding: 0.8em 1em;
+	background: var(--code-bg);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	font-size: 12.5px;
+	line-height: 1.45;
+	tab-size: 4;
+}
+:root :not(pre) > code {
+	color: var(--ink);
+	background: var(--code-bg);
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	padding: 0 0.3em;
+	font-size: 0.88em;
+}
+:root :not(pre) > code a {
+	color: var(--blue);
+}
+
+/* A signature is one line of code, not many inline pieces. */
+:root dt code,
+:root dt code a {
+	background: none;
+	border: 0;
+	padding: 0;
+}
+
+:root .tok-err { color: var(--err); }
+:root .tok-member { color: var(--member); }
+:root .tok-kw {
+	color: var(--kw);
+	font-weight: 400;
+}
+:root .tok-str {
+	color: var(--str);
+}
+:root .tok-number,
+:root .tok-null {
+	color: var(--num);
+}
+:root .tok-fn {
+	color: var(--fn);
+}
+:root .tok-type {
+	color: var(--type);
+	font-weight: 400;
+}
+:root .tok-builtin {
+	color: var(--builtin);
+}
+:root .tok-comment {
+	color: var(--comment);
+}
+
+/* Sidebar. */
+#sidebar {
+	position: fixed;
+	inset: 0 auto 0 0;
+	width: var(--side);
+	overflow-y: auto;
+	padding: 0 0.8em 2em;
+	background: var(--panel);
+	border-right: 1px solid var(--line);
+	font-size: 13px;
+}
+#grip {
+	position: fixed;
+	inset: 0 auto 0 calc(var(--side) - 3px);
+	width: 6px;
+	cursor: col-resize;
+	z-index: 3;
+}
+#grip:hover {
+	background: var(--accent);
+}
+#sidebar header {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em;
+	padding: 0.8em 0 0.6em;
+}
+#sidebar .home {
+	flex-basis: 100%;
+	font-weight: 700;
+	font-size: 1.35em;
+	color: var(--accent);
+	text-decoration: none;
+}
+#themePicker,
+:root #search {
+	background: var(--canvas);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	font: inherit;
+	padding: 0.4em 0.5em;
+}
+#themePicker {
+	flex: 1;
+}
+:root #search {
+	width: 100%;
+	margin-bottom: 0.8em;
+}
+#sidebar details {
+	border-top: 1px solid var(--line);
+	padding: 0.5em 0;
+}
+#sidebar > details > summary {
+	cursor: pointer;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	font-size: 0.85em;
+	color: var(--muted);
+}
+#sidebar ul {
+	list-style: none;
+	margin: 0.2em 0 0.2em 0.7em;
+	padding: 0 0 0 0.4em;
+	border-left: 1px solid var(--line);
+}
+#sidebar li a {
+	display: block;
+	color: var(--ink);
+	text-decoration: none;
+	border-radius: 4px;
+	padding: 0.25em 0.5em;
+}
+#sidebar li a:hover {
+	background: var(--raised);
+}
+#sidebar li a.active {
+	background: var(--raised);
+	box-shadow: inset 3px 0 var(--accent);
+	color: var(--accent);
+}
+
+/* One module in the sidebar. */
+#sidebar .module {
+	border: 0;
+	padding: 0.2em 0;
+}
+#sidebar .module > summary {
+	cursor: pointer;
+}
+#sidebar .module > summary a {
+	display: inline-block;
+	font-weight: 700;
+}
+#sidebar .about {
+	display: block;
+	margin: 0 0 0.2em 1.4em;
+	color: var(--muted);
+	font-size: 0.85em;
+	line-height: 1.4;
+}
+#sidebar .group {
+	border: 0;
+	padding: 0;
+}
+#sidebar .group > summary {
+	cursor: pointer;
+	margin: 0.3em 0 0.1em 1.4em;
+	color: var(--muted);
+	font-size: 0.8em;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+}
+#sidebar .module ul {
+	margin-left: 1.4em;
+}
+#sidebar .module li a {
+	font-family: var(--mono);
+	font-size: 0.9em;
+}
+
+/* A function page: the signature, then its parameters, then the text. */
+:root section:has(> #fnProto:not(.hidden)) {
+	display: flex;
+	flex-direction: column;
+}
+:root section:has(> #fnProto:not(.hidden)) > :is(#status, #hdrName, #fnProto) {
+	order: -2;
+}
+:root section:has(> #fnProto:not(.hidden)) > #sectParams {
+	order: -1;
+}
+
+/* One row for each parameter: its type, then what it is. */
+:root #sectParams h2 {
+	margin-top: 1em;
+}
+:root #listParams {
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	overflow: hidden;
+}
+:root #listParams > div {
+	display: grid;
+	grid-template-columns: minmax(0, 20em) minmax(0, 1fr);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+}
+:root #listParams > div + div {
+	border-top: 1px solid var(--line);
+}
+:root #listParams pre {
+	border: 0;
+	border-radius: 0;
+	padding: 0.45em 0.8em;
+	white-space: pre-wrap;
+}
+:root #listParams .fieldDocs {
+	border: 0;
+	border-radius: 0;
+	padding: 0.3em 0.9em;
+	font-size: 0.93em;
+}
+:root #listParams .fieldDocs p {
+	margin: 0;
+}
+:root #sectFnErrors.empty {
+	display: none;
+}
+:root #sectFnErrors.described :is(#tableFnErrors, #fnErrorsAnyError) {
+	display: none;
+}
+
+/* The overview of a module takes the place of its short comment. */
+:root section.has-overview > #tldDocs {
+	display: none;
+}
+
+:root #hdrName.private::after {
+	content: "private";
+	margin-left: 0.8em;
+	padding: 0.1em 0.6em;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	font-size: 0.4em;
+	vertical-align: middle;
+	opacity: 0.75;
+}
+
+#close {
+	position: fixed;
+	top: 8px;
+	right: 20px;
+	z-index: 10;
+	background: var(--panel);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 0.1em 0.6em;
+	font: 18px/1.3 var(--sans);
+	cursor: pointer;
+}
+#close:hover {
+	background: var(--raised);
+}
+#stopped {
+	margin: 20vh auto;
+	text-align: center;
+}
+
+/* The source of a page, which opens on a click. */
+:root #sectSource h2 {
+	cursor: pointer;
+}
+:root #sectSource h2::before {
+	content: "▸ ";
+}
+:root #sectSource.open h2::before {
+	content: "▾ ";
+}
+:root #sectSource:not(.open) .source-code {
+	display: none;
+}
+
+/* Top bar, with the path of the page. */
+:root nav {
+	display: none;
+}
+:root #navWrap {
+	position: fixed;
+	top: 0;
+	left: var(--side);
+	right: 0;
+	width: auto;
+	height: 46px;
+	z-index: 2;
+	margin: 0;
+	display: flex;
+	align-items: center;
+	padding: 0 2em;
+	background: var(--panel);
+	border-bottom: 1px solid var(--line);
+}
+#arrows {
+	display: flex;
+	gap: 0.3em;
+	margin-right: 0.8em;
+}
+#arrows button {
+	background: var(--panel);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 0.3em 0.7em;
+	font: 13px var(--sans);
+	cursor: pointer;
+}
+#arrows button:hover {
+	background: var(--raised);
+}
+#arrows button:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+:root #listNav {
+	display: flex;
+	gap: 0.3em;
+	margin: 0;
+	background: none;
+}
+:root #listNav li a {
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 0.3em 0.7em;
+	font-size: 13px;
+}
+:root #listNav li a:hover {
+	background: var(--raised);
+}
+:root #listNav li a.active {
+	background: none;
+	color: var(--accent);
+	border-color: var(--accent);
+}
+
+/* Page. */
+:root section {
+	max-width: 1500px;
+	margin: 0 auto;
+}
+:root section h1 {
+	color: var(--accent);
+	border-bottom: 1px solid var(--line);
+	padding-bottom: 0.2em;
+	margin: 0.5em 0;
+}
+:root section h2 {
+	color: var(--accent);
+	border-bottom: 1px solid var(--line);
+	margin-top: 2em;
+}
+:root section :is(p, li) {
+	max-width: 90ch;
+}
+:root dl > div,
+:root .fieldDocs {
+	border: 1px solid var(--line);
+	border-radius: 6px;
+}
+:root th,
+:root td {
+	border: 1px solid var(--line);
+	padding: 0.35em 0.7em;
+}
+:root #listSearchResults li.selected {
+	background: var(--raised);
+	box-shadow: inset 3px 0 var(--accent);
+}
+:root #helpDialog {
+	background: var(--panel);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 0 1em;
+	height: auto;
+}
