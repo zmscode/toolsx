@@ -50,7 +50,11 @@ async function modules() {
 const zig = () => window.wasm.instance.exports;
 
 function zigText(packed) {
-	const bytes = new Uint8Array(zig().memory.buffer, Number(packed & 0xffffffffn), Number(packed >> 32n));
+	const bytes = new Uint8Array(
+		zig().memory.buffer,
+		Number(packed & 0xffffffffn),
+		Number(packed >> 32n),
+	);
 	return new TextDecoder().decode(bytes);
 }
 
@@ -71,7 +75,10 @@ function resolve(path) {
 
 // The first sentence of a doc comment.
 function summaryOf(index) {
-	const page = new DOMParser().parseFromString(zigText(zig().decl_docs_html(index, true)), "text/html");
+	const page = new DOMParser().parseFromString(
+		zigText(zig().decl_docs_html(index, true)),
+		"text/html",
+	);
 	const text = page.body.textContent.trim().replace(/\s+/g, " ");
 	return text.split(/(?<=\.) /)[0];
 }
@@ -85,8 +92,15 @@ const GROUPS = [
 
 function membersOf({ index, category }) {
 	// A type function keeps its members in the type that it returns.
-	const packed = category === 10 ? zig().type_fn_members(index, false) : zig().namespace_members(index, false);
-	const list = new Uint32Array(zig().memory.buffer, Number(packed & 0xffffffffn), Number(packed >> 32n)).slice();
+	const packed =
+		category === 10
+			? zig().type_fn_members(index, false)
+			: zig().namespace_members(index, false);
+	const list = new Uint32Array(
+		zig().memory.buffer,
+		Number(packed & 0xffffffffn),
+		Number(packed >> 32n),
+	).slice();
 	return Array.from(list, (member) => {
 		const name = zigText(zig().decl_name(member));
 		const path = zigText(zig().decl_fqn(member));
@@ -126,7 +140,10 @@ function memberGroups(members, module) {
 function moduleItem({ name, href }) {
 	const found = resolve(href.slice(1));
 	const link = el("a", { href, textContent: name });
-	const about = el("span", { className: "about", textContent: found ? summaryOf(found.index) : "" });
+	const about = el("span", {
+		className: "about",
+		textContent: found ? summaryOf(found.index) : "",
+	});
 	const item = el("details", { className: "module" }, el("summary", {}, link, about));
 	// The summary text does the same as the name: it shows the page of the module.
 	about.addEventListener("click", (event) => {
@@ -177,7 +194,6 @@ function foldSource() {
 	addEventListener("hashchange", reset);
 	reset();
 }
-
 
 // Zig's heading gives only the kind, such as "struct". Show the full name in its
 // place. The address has that name, except on the first page and in a source view.
@@ -235,7 +251,8 @@ function highlight(block) {
 // Code with no colour has no child elements. A link or a coloured block has some.
 // Inline code gets colour too. A `bash` block is not Zig.
 function highlightDocs() {
-	const areas = "#tldDocs, #errorCauses, .fieldDocs, #listFns, #listFnErrors, #listParams, #listFields";
+	const areas =
+		"#tldDocs, #errorCauses, .fieldDocs, #listFns, #listFnErrors, #listParams, #listFields";
 	for (const code of document.querySelectorAll(`:is(${areas}) code`)) {
 		if (done.has(code) || code.firstElementChild || /language-(?!zig)/.test(code.className))
 			continue;
@@ -285,7 +302,10 @@ async function showOverview() {
 	const directory = overviews.get(page);
 	if (directory && !texts.has(directory)) {
 		const get = fetch(`/overview/${directory}.md`);
-		texts.set(directory, get.then((answer) => (answer.ok ? answer.text() : null)));
+		texts.set(
+			directory,
+			get.then((answer) => (answer.ok ? answer.text() : null)),
+		);
 	}
 	const text = directory ? await texts.get(directory) : null;
 	// The reader can go to a different page during the wait.
@@ -337,7 +357,9 @@ function markdown(text, module) {
 				if (next.startsWith("- ")) items.push(next.slice(2));
 				else items[items.length - 1] += ` ${next.trim()}`;
 			}
-			blocks.push(el("ul", {}, ...items.map((item) => el("li", {}, ...inline(item, module)))));
+			blocks.push(
+				el("ul", {}, ...items.map((item) => el("li", {}, ...inline(item, module)))),
+			);
 		} else if (line !== "") {
 			const words = [line];
 			while (at + 1 < lines.length && !starts.test(lines[at + 1])) words.push(lines[++at]);
@@ -433,11 +455,15 @@ function arrows() {
 	return el("div", { id: "arrows" }, back, forward);
 }
 
-// The close button stops the server of `zig build docs`, then closes the tab. A
+// The close button stops the server of `toolsx docs`, then closes the tab. A
 // browser can refuse to close a tab that a script did not open, so the page then
 // says that the reader can close it.
 function closeButton() {
-	const button = el("button", { id: "close", textContent: "×", title: "Stop the server and close" });
+	const button = el("button", {
+		id: "close",
+		textContent: "×",
+		title: "Stop the server and close",
+	});
 	button.ariaLabel = button.title;
 	button.addEventListener("click", async () => {
 		const headers = { "x-stdx-docs": "quit" };
@@ -457,12 +483,7 @@ const list = el("ul", {});
 const sidebar = el(
 	"div",
 	{ id: "sidebar" },
-	el(
-		"header",
-		{},
-		el("a", { className: "home", href: "#", textContent: "docs" }),
-		themePicker(),
-	),
+	el("header", {}, el("a", { className: "home", href: "#", textContent: "docs" }), themePicker()),
 	document.getElementById("search"),
 	el("details", { open: true }, el("summary", { textContent: "Modules" }), list),
 );

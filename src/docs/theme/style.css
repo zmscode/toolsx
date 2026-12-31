@@ -115,8 +115,12 @@
 	padding: 0;
 }
 
-:root .tok-err { color: var(--err); }
-:root .tok-member { color: var(--member); }
+:root .tok-err {
+	color: var(--err);
+}
+:root .tok-member {
+	color: var(--member);
+}
 :root .tok-kw {
 	color: var(--kw);
 	font-weight: 400;
