@@ -136,15 +136,3 @@ test "a .log finding is kept, not printed" {
         .message = "name 'tmp' says nothing about its use",
     }, logged.items[0]);
 }
-
-test "the default config parses, and writeDefault does not replace a file" {
-    var tmp_dir = testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-    const dir = tmp_dir.dir;
-
-    try lint.writeDefault(testing.io, dir, "lint.zon");
-    const parsed = try @import("stdx").zon.read(lint.Config, testing.allocator, testing.io, dir, "lint.zon", .{});
-    defer parsed.deinit();
-    try testing.expectEqual(.reject, parsed.value.rules.long_functions.level);
-    try testing.expectError(error.PathAlreadyExists, lint.writeDefault(testing.io, dir, "lint.zon"));
-}

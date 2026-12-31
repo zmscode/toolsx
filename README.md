@@ -30,6 +30,7 @@ toolsx check
 | `toolsx unrun-tests` | Fails when a [test never runs](src/unrun_tests/unrun_tests.md) |
 | `toolsx mutate`      | Runs [mutation tests](src/mutate/mutate.md)                    |
 | `toolsx docs`        | Builds the API pages, serves them and opens them               |
+| `toolsx init`        | Makes [`toolsx.zon`](#toolsxzon)                               |
 
 `toolsx <command> --help` shows the options of a command.
 
@@ -47,16 +48,27 @@ On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
 
 ## toolsx.zon
 
-To change the checks of `toolsx check`, add `toolsx.zon` to the project:
+One file holds the settings, with a section for each tool. A project needs it only
+to change a default. `toolsx init` makes it, with each setting.
 
 ```zig
 .{
-    .check = .{ "fmt-check", "lint", "test" },
     .test_step = "test",
+    .check = .{ .run = .{ .@"fmt-check", .lint, .@"test" } },
+    .lint = .{ .include = .{"src"} },
+    .mutate = .{ .jobs = 4 },
 }
 ```
 
-To run some checks one time, give their names: `toolsx check lint test`.
+| Setting      | What it does                                                  |
+| ------------ | ------------------------------------------------------------- |
+| `.test_step` | The `zig build` step that runs the tests                      |
+| `.check`     | `.run` lists the checks of `toolsx check`                     |
+| `.lint`      | The paths and [rules](src/lint/lint.md#config-file)           |
+| `.mutate`    | The [settings of a mutation run](src/mutate/mutate.md#config-file) |
+
+A misspelled name is an error. To run some checks one time, give their names:
+`toolsx check lint test`.
 
 ## Work on toolsx
 

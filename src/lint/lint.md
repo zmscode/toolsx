@@ -1,8 +1,8 @@
 # lint
 
-Checks Zig source against the rules in `lint.zon`. A project with no such file
-gets the default rules, `default_zon` in [lint.zig](lint.zig). The linter reads
-syntax only and knows no types.
+Checks Zig source against the rules in the `.lint` section of `toolsx.zon`. A
+project with no rules there gets `default_rules` in [lint.zig](lint.zig). The
+linter reads syntax only and knows no types.
 
 ```bash
 toolsx lint
@@ -24,12 +24,13 @@ of the config, or the `.zig` files of the `.paths` in `build.zig.zon`.
 ## Config file
 
 ```bash
-toolsx lint --init
+toolsx init
 ```
 
-This makes `lint.zon`, which `toolsx lint` then reads. It does not replace a file.
-Its rules are not comments, because a rule that is left out is `.allow`. To use a
-different file, add `--config=<file>`.
+This makes `toolsx.zon`, with the rules in its `.lint` section. It does not replace
+a file. A `.lint` section with no `.rules` keeps the default rules. In a `.rules`
+list, a rule that is left out is `.allow`. To use a different file, add
+`--config=<file>`. It has the same form as `toolsx.zon`.
 
 ## Rules
 

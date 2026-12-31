@@ -1,9 +1,8 @@
-//! Checks Zig source against the rules in a ZON config. See lint.md and lint.zon.
+//! Checks Zig source against the rules in the `.lint` section of `toolsx.zon`.
+//! See lint.md.
 //!
-//! `toolsx lint` calls `run` with `<config.zon> [--default <path>]... [path...]`:
-//! paths replace the config's `include` list. The `--default` paths apply when
-//! there is no other list. For the config `-`, it reads `lint.zon` if there is
-//! one. `--init` makes that file.
+//! `toolsx lint` calls `run`. Paths replace the config's `include` list. The
+//! `--default` paths apply when there is no other list.
 //!
 //! It reads syntax only and knows no types. It exits 1 when a rule with level
 //! `.reject` is broken or a file does not parse.
@@ -16,6 +15,7 @@ const Allocator = std.mem.Allocator;
 const Ast = std.zig.Ast;
 const Token = std.zig.Token;
 const zon = @import("stdx").zon;
+const project = @import("../project.zig");
 const style = @import("../style.zig");
 
 const Level = enum { allow, warn, reject, log };
@@ -33,71 +33,26 @@ pub const Rules = struct {
 
 pub const Rule = std.meta.FieldEnum(Rules);
 
-/// The text of a new `lint.zon`, and the rules when a project has none. Its rules
-/// are not comments: a rule that the file leaves out is `.allow`, so a file of
-/// comments would check nothing.
-pub const default_zon =
-    \\// The rules of `lint`. A rule that you remove is `.allow`.
-    \\.{
-    \\    // There is no `include` list: the `.paths` of the project are checked.
-    \\    .exclude = .{
-    \\        ".zig-cache",
-    \\        "zig-out",
-    \\        "vendor",
-    \\        "zig-pkg",
-    \\    },
-    \\
-    \\    // .allow: not checked. .warn: reported. .reject: reported, and the build fails.
-    \\    // .log: not printed, written to `log_path` ("zig-out/lint.log" if left out;
-    \\    // a path that ends in .zon gives a ZON list).
-    \\    // A rule that is left out is .allow.
-    \\    // One exception: `// lint:allow <rule>: <reason>` on the line or the line above.
-    \\    .rules = .{
-    \\        .long_functions = .{
-    \\            .level = .reject,
-    \\            .lines_max = 60,
-    \\        },
-    \\        .abbreviations = .{
-    \\            .level = .warn,
-    \\            .banned = .{ "arr", "tmp", "temp" },
-    \\        },
-    \\        .debug_print = .{
-    \\            .level = .reject,
-    \\        },
-    \\        .if_chains = .{
-    \\            .level = .reject,
-    \\            .branches_max = 3,
-    \\        },
-    \\        .switch_else = .{
-    \\            .level = .reject,
-    \\        },
-    \\        .minmax_prefix = .{
-    \\            .level = .warn,
-    \\        },
-    \\        .unbounded_loops = .{
-    \\            .level = .allow,
-    \\        },
-    \\        .index_names = .{
-    \\            .level = .allow,
-    \\        },
-    \\    },
-    \\}
-    \\
-;
+/// The rules of a project whose config gives none.
+pub const default_rules: Rules = .{
+    .long_functions = .{ .level = .reject },
+    .abbreviations = .{ .level = .warn, .banned = &.{ "arr", "tmp", "temp" } },
+    .debug_print = .{ .level = .reject },
+    .if_chains = .{ .level = .reject },
+    .switch_else = .{ .level = .reject },
+    .minmax_prefix = .{ .level = .warn },
+};
 
-/// The config file that `--init` makes, in the directory where the tool runs.
-const file_name = "lint.zon";
-
-/// Makes a config file with `default_zon`. It does not replace a file.
-pub fn writeDefault(io: std.Io, dir: std.Io.Dir, path: []const u8) !void {
-    try zon.writeTemplate(io, dir, path, default_zon);
-}
-
+/// The `.lint` section of `toolsx.zon`.
 pub const Config = struct {
+    /// The paths to check. Empty means the `--default` paths.
     include: []const []const u8 = &.{},
-    exclude: []const []const u8 = &.{},
+    /// The paths to leave out.
+    exclude: []const []const u8 = &project.skipped_directories,
+    /// The file for the findings of level `.log`.
     log_path: []const u8 = "zig-out/lint.log",
-    rules: Rules = .{},
+    /// Null means `default_rules`. In a list of rules, a rule that is left out is `.allow`.
+    rules: ?Rules = null,
 };
 
 const Finding = struct {
@@ -579,35 +534,6 @@ fn readSource(arena: Allocator, io: std.Io, path: []const u8) ![:0]const u8 {
     return std.Io.Dir.cwd().readFileAllocOptions(io, path, arena, bytes_max, .of(u8), 0);
 }
 
-fn readConfig(arena: Allocator, io: std.Io, path: []const u8) !Config {
-    var buffer: [1024]u8 = undefined;
-    var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
-
-    // The result lives as long as `arena`, so it is not freed here.
-    const parsed = zon.read(Config, arena, io, .cwd(), path, .{
-        .errors = &stderr.interface,
-    }) catch |err| {
-        try stderr.interface.flush();
-        std.process.fatal("cannot read {s}: {t}", .{ path, err });
-    };
-
-    return parsed.value;
-}
-
-/// The config at `path`. For `-` it is `lint.zon` if there is one, else `default_zon`.
-fn findConfig(arena: Allocator, io: std.Io, path: []const u8) !Config {
-    if (!std.mem.eql(u8, path, "-")) return readConfig(arena, io, path);
-
-    const found = if (std.Io.Dir.cwd().statFile(io, file_name, .{})) |_| true else |err| switch (err) {
-        error.FileNotFound => false,
-        // lint:allow switch_else: every other error goes to the caller
-        else => |other| return other,
-    };
-    if (found) return readConfig(arena, io, file_name);
-
-    return (try zon.parse(Config, arena, default_zon, .{})).value;
-}
-
 fn writeSummary(tally: Tally, terminal: std.Io.Terminal) !void {
     const out = terminal.writer;
     const errors: style.Role = if (tally.error_count > 0) .failure else .success;
@@ -674,24 +600,22 @@ fn chooseIncluded(
     return sourceEntries(arena, io, defaults.items);
 }
 
-/// Checks the source. `args[0]` is the name of the program, then come the config
-/// and the paths.
-pub fn run(init: std.process.Init, args: []const [:0]const u8, mode: std.Io.Terminal.Mode) !u8 {
+/// Checks the source. Each of `args` is a path to check, or `--default` and a path.
+pub fn run(
+    /// The process.
+    init: std.process.Init,
+    /// The `.lint` section of the config.
+    config: Config,
+    /// The paths.
+    args: []const [:0]const u8,
+    /// The colour mode of the output.
+    mode: std.Io.Terminal.Mode,
+) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
-    if (args.len < 2) std.process.fatal("usage: lint <config.zon> [--default <path>]... [path...]", .{});
 
-    for (args[1..]) |arg| {
-        if (!std.mem.eql(u8, arg, "--init")) continue;
-
-        writeDefault(io, .cwd(), file_name) catch |err|
-            std.process.fatal("cannot make {s}: {t}", .{ file_name, err });
-
-        return 0;
-    }
-
-    const config = try findConfig(arena, io, args[1]);
-    const include = try chooseIncluded(arena, io, args[2..], config.include);
+    const rules = config.rules orelse default_rules;
+    const include = try chooseIncluded(arena, io, args, config.include);
     const paths = try collectPaths(arena, io, include, config.exclude);
 
     var buffer: [4096]u8 = undefined;
@@ -708,10 +632,10 @@ pub fn run(init: std.process.Init, args: []const [:0]const u8, mode: std.Io.Term
     for (paths) |path| {
         _ = file_arena.reset(.retain_capacity);
         const source = try readSource(file_arena.allocator(), io, path);
-        try lintSource(file_arena.allocator(), config.rules, path, source, &tally, report);
+        try lintSource(file_arena.allocator(), rules, path, source, &tally, report);
     }
 
-    if (usesLog(config.rules)) try writeLogFile(init.gpa, io, config.log_path, logged.items);
+    if (usesLog(rules)) try writeLogFile(init.gpa, io, config.log_path, logged.items);
     try writeSummary(tally, .{ .writer = out, .mode = mode });
     if (tally.logged_count > 0) {
         try out.print("logged: {d}, see {s}\n", .{ tally.logged_count, config.log_path });

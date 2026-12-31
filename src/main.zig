@@ -16,10 +16,11 @@ const usage =
     \\commands:
     \\  check [check...]   run fmt-check, lint, test and unrun-tests, or only those given
     \\  fmt-check          fail when a file does not have the format of `zig fmt`
-    \\  lint [path...]     check the source against lint.zon, or the default rules
+    \\  lint [path...]     check the source against toolsx.zon, or the default rules
     \\  unrun-tests        fail when a test never runs
     \\  mutate [root.zig]  run mutation tests
     \\  docs [root.zig]    build the API pages, serve them and open them
+    \\  init               make toolsx.zon with each setting
     \\
     \\options:
     \\  -C <dir>           run in this directory
@@ -30,7 +31,7 @@ const usage =
     \\
 ;
 
-const Command = enum { check, @"fmt-check", lint, @"unrun-tests", mutate, docs, help };
+const Command = enum { check, @"fmt-check", lint, @"unrun-tests", mutate, docs, init, help };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -67,6 +68,7 @@ pub fn main(init: std.process.Init) !u8 {
         .@"unrun-tests" => return commands.unrunTests(context, rest),
         .mutate => return commands.mutate(context, rest),
         .docs => return commands.docs(context, rest),
+        .init => return commands.initConfig(context, rest),
         .help => try style.writeUsage(io, .stdout(), color.out, usage),
     }
 
@@ -83,6 +85,7 @@ test {
     _ = @import("check.zig");
     _ = @import("style.zig");
     _ = @import("commands.zig");
+    _ = @import("config.zig");
     _ = @import("docs/docs.zig");
     _ = @import("lint/lint.zig");
     _ = @import("mutate/mutate.zig");

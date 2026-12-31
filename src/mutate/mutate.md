@@ -181,23 +181,22 @@ and no test reaches 29 mutants.
 
 ## Config file
 
-`toolsx mutate` reads `mutate.zon` in the project directory, if there is one.
-It holds the settings that stay the same between runs: `jobs`, `builds`, `memory`,
-`optimize` and `one_per_line`. `toolsx mutate --init` makes the file. Each
-setting in it is a comment that shows its default.
+`toolsx mutate` reads the `.mutate` section of `toolsx.zon` in the project
+directory. It holds the settings that stay the same between runs: `jobs`,
+`builds`, `memory`, `optimize` and `one_per_line`. `toolsx init` makes the file.
 
 A flag overrides the file, and the file overrides the default. No flag sets
 `one_per_line` back to `false`. A misspelled setting is an error.
 
-To use a different file, add `--config <path>`. The path is relative to the
-project directory.
+To use a different file, add `--config <path>`. It has the same form as
+`toolsx.zon`, and the path is relative to the project directory.
 
 ## The project
 
 - The default root file is `src/root.zig`, `src/<name>.zig` or `src/main.zig`, where
   `<name>` is the name in `build.zig.zon`.
 - The tool mutates the `.zig` files of your `.paths`, or of each `--src`.
-- It takes the modules that the root imports from the test program of your `test`
+- It takes the modules that the root imports from the test program of your test
   step. Or give each with `--module name=path`.
 - A module that the root imports cannot import a different module.
 
@@ -271,7 +270,7 @@ mutant. Put `// mutate:skip` on a line to exclude its mutants.
 | `mutate.zig` | Copies the project, builds, runs and reports.           |
 | `sites.zig`  | Finds the mutants and writes the changed copy.          |
 | `runner.zig` | The test runner that forks one process for each mutant. |
-| `config.zig` | Reads the config file.                                  |
+| `config.zig` | The settings of the `.mutate` section.                  |
 | `select.zig` | `--since`, `--one-per-line` and the last catching test. |
 | `inputs.zig` | Makes the random inputs for fuzz tests.                 |
 | `memory.zig` | Reads the memory footprint of a process.                |

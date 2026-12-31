@@ -14,15 +14,14 @@ const Writer = std.Io.Writer;
 const sites = @import("sites.zig");
 const select = @import("select.zig");
 const memory = @import("memory.zig");
-const config_file = @import("config.zig");
+const config_file = @import("../config.zig");
 const style = @import("../style.zig");
 
 pub const usage =
     \\usage: toolsx mutate [options] [root.zig]
     \\
     \\  --dir <path>         the project directory (default: .)
-    \\  --config <path>      a .zon file with settings (default: mutate.zon, if present)
-    \\  --init               make mutate.zon and stop
+    \\  --config <path>      a file in place of toolsx.zon, for its .mutate section
     \\  --src <path>         mutate the .zig files under this path (repeatable, default: src)
     \\  --module <name=path> a module that the root imports (repeatable)
     \\  --work <path>        the work directory (default: .zig-cache/mutate)
@@ -68,6 +67,8 @@ pub const Options = struct {
     memory: u64 = 0,
     optimize: []const u8 = "debug",
     zig: []const u8 = "zig",
+    /// The `zig build` step that runs the tests, from the config.
+    test_step: []const u8 = "test",
     list: bool = false,
     since: ?[]const u8 = null,
     one_per_line: bool = false,
@@ -160,46 +161,23 @@ pub fn run(init: std.process.Init, parsed: Options, color: Io.Terminal.Mode) !u8
     return mutate(&context);
 }
 
-/// The config file of a project, in its directory.
-const config_name = "mutate.zon";
-
-/// For `--init`, makes the config file and returns true.
-pub fn initConfig(arena: Allocator, io: Io, args: []const [:0]const u8) !bool {
-    var dir: []const u8 = ".";
-    var wanted = false;
-    for (args, 0..) |arg, i| {
-        if (std.mem.eql(u8, arg, "--init")) wanted = true;
-        if (std.mem.eql(u8, arg, "--dir") and i + 1 < args.len) dir = args[i + 1];
-    }
-    if (!wanted) return false;
-
-    const path = try std.fs.path.join(arena, &.{ dir, config_name });
-    config_file.writeDefault(io, Io.Dir.cwd(), path) catch |err|
-        std.process.fatal("cannot make {s}: {t}", .{ path, err });
-
-    return true;
-}
-
-/// The name of the config file in `dir`, or null if it has none.
-fn findConfig(arena: Allocator, io: Io, dir: []const u8) !?[]const u8 {
-    const path = try std.fs.path.join(arena, &.{ dir, config_name });
-    _ = Io.Dir.cwd().statFile(io, path, .{}) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => |other| return other,
-    };
-
-    return config_name;
-}
-
-/// Reads the flags, and `mutate.zon` under them. `args[0]` is the name of the
-/// program.
+/// Reads the flags, and the `.mutate` section of `toolsx.zon` under them. `args[0]`
+/// is the name of the program.
 pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8) !Options {
-    var options = try readFlags(arena, args, .{});
-    // The flags apply again on top of the file, so that they override it.
-    if (options.config == null) options.config = try findConfig(arena, io, options.dir);
-    if (options.config) |path| options = try readFlags(arena, args, try readConfig(arena, io, options.dir, path));
+    const given = try readFlags(arena, args, .{});
+    var dir = try Io.Dir.cwd().openDir(io, given.dir, .{});
+    defer dir.close(io);
+    const settings = try config_file.load(arena, io, dir, given.config);
 
-    return options;
+    // The flags apply again on top of the file, so that they override it.
+    return readFlags(arena, args, .{
+        .jobs = settings.mutate.jobs,
+        .builds = settings.mutate.builds,
+        .memory = settings.mutate.memory,
+        .optimize = @tagName(settings.mutate.optimize),
+        .one_per_line = settings.mutate.one_per_line,
+        .test_step = settings.test_step,
+    });
 }
 
 /// Sets each option that is still empty.
@@ -227,26 +205,6 @@ fn addPackageSources(arena: Allocator, io: Io, options: *Options) !void {
         }
         try options.sources.append(arena, path);
     }
-}
-
-/// The settings of the config file, as options. `path` is relative to `dir`.
-fn readConfig(arena: Allocator, io: Io, dir: []const u8, path: []const u8) !Options {
-    const full = try std.fs.path.resolve(arena, &.{ dir, path });
-    const source = Io.Dir.cwd().readFileAllocOptions(io, full, arena, .limited(1 << 20), .of(u8), 0) catch |err|
-        std.process.fatal("cannot read {s}: {t}", .{ full, err });
-    var diagnostics: std.zon.parse.Diagnostics = undefined;
-    const file = config_file.parse(arena, source, &diagnostics) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.ParseZon => std.process.fatal("{f}", .{diagnostics.fmt(full)}),
-    };
-
-    return .{
-        .jobs = file.jobs,
-        .builds = file.builds,
-        .memory = file.memory,
-        .optimize = @tagName(file.optimize),
-        .one_per_line = file.one_per_line,
-    };
 }
 
 /// `start` with the flags of `args` on top.
@@ -1496,7 +1454,6 @@ fn report(
 }
 
 test {
-    _ = @import("tests/config_test.zig");
     _ = @import("tests/inputs_test.zig");
     _ = @import("tests/memory_test.zig");
     _ = @import("tests/select_test.zig");

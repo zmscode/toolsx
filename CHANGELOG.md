@@ -7,7 +7,10 @@
 - `toolsx`, one command line program for the tools that were in `stdx`: `check`,
   `fmt-check`, `lint`, `unrun-tests`, `mutate` and `docs`. A project needs no change
   to use them.
-- `toolsx.zon`, which sets the checks of `toolsx check`.
+- `toolsx.zon`, one config file with a section for each tool. It replaces
+  `lint.zon` and `mutate.zon`.
+- `toolsx init`, which makes `toolsx.zon`. It replaces `lint --init` and
+  `mutate --init`.
 - `-C <dir>` and `--zig=<path>`.
 - A clone of `toolsx` builds alone, because the build downloads `stdx` from GitHub.
 - Coloured output on a terminal. `NO_COLOR` turns it off, and `CLICOLOR_FORCE`

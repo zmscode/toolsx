@@ -3,6 +3,7 @@
 const std = @import("std");
 const Io = std.Io;
 const flags = @import("stdx").flags;
+const config_file = @import("config.zig");
 const docs_tool = @import("docs/docs.zig");
 const lint_tool = @import("lint/lint.zig");
 const mutate_tool = @import("mutate/mutate.zig");
@@ -115,7 +116,7 @@ pub fn fmtCheck(context: Context, args: []const [:0]const u8) !u8 {
     return 1;
 }
 
-/// `toolsx lint [--config=<file>] [--init] [path...]`.
+/// `toolsx lint [--config=<file>] [path...]`.
 pub fn lint(context: Context, args: []const [:0]const u8) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
@@ -124,41 +125,62 @@ pub fn lint(context: Context, args: []const [:0]const u8) !u8 {
 
         return 0;
     }
-    var config: [:0]const u8 = "-";
+    var config: ?[]const u8 = null;
     var given: std.ArrayList([:0]const u8) = .empty;
     for (args) |arg| {
         if (std.mem.startsWith(u8, arg, "--config=")) {
             config = arg["--config=".len..];
             continue;
         }
-        if (std.mem.startsWith(u8, arg, "-") and !std.mem.eql(u8, arg, "--init")) {
+        if (std.mem.startsWith(u8, arg, "-")) {
             std.process.fatal("unknown flag {s}\n{s}", .{ arg, lint_usage });
         }
         try given.append(arena, arg);
     }
 
     var argv: std.ArrayList([:0]const u8) = .empty;
-    try argv.appendSlice(arena, &.{ "toolsx lint", config });
     for (try sourceEntries(context)) |path| {
         try argv.appendSlice(arena, &.{ "--default", try arena.dupeSentinel(u8, path, 0) });
     }
     try argv.appendSlice(arena, given.items);
 
-    return lint_tool.run(context.init, argv.items, context.color.out);
+    const settings = try config_file.load(arena, io, .cwd(), config);
+
+    return lint_tool.run(context.init, settings.lint, argv.items, context.color.out);
 }
 
 const lint_usage =
-    \\usage: toolsx lint [--config=<file>] [--init] [path...]
+    \\usage: toolsx lint [--config=<file>] [path...]
     \\
     \\It checks the paths, or the `include` list of the config, or the `.paths` of
-    \\build.zig.zon. The config is lint.zon, if there is one. `--init` makes it.
+    \\build.zig.zon. The config is the .lint section of toolsx.zon, if there is one.
+    \\`toolsx init` makes that file.
     \\
 ;
 
+/// `toolsx init`.
+pub fn initConfig(context: Context, args: []const [:0]const u8) !u8 {
+    _ = parseFlags(struct {
+        pub const about = "Makes toolsx.zon with each setting. It does not replace a file.";
+    }, context, "toolsx init", args);
+    config_file.writeTemplate(context.init.io, .cwd()) catch |err|
+        std.process.fatal("cannot make {s}: {t}", .{ config_file.file_name, err });
+
+    return 0;
+}
+
+/// The step of `--step`, or the `test_step` of `toolsx.zon`.
+fn chooseStep(context: Context, given: ?[]const u8) ![]const u8 {
+    if (given) |step| return step;
+    const arena = context.init.arena.allocator();
+
+    return (try config_file.load(arena, context.init.io, .cwd(), null)).test_step;
+}
+
 /// The flags of `toolsx unrun-tests`.
 const UnrunFlags = struct {
-    /// The `zig build` step that runs the tests.
-    step: []const u8 = "test",
+    /// The `zig build` step that runs the tests, instead of the one in `toolsx.zon`.
+    step: ?[]const u8 = null,
 
     pub const about = "Fails when a `test` block never runs. It runs `zig build <step>` first. " ++
         "Arguments after `--` go to `zig build`.";
@@ -168,7 +190,7 @@ const UnrunFlags = struct {
 pub fn unrunTests(context: Context, args: []const [:0]const u8) !u8 {
     const split = splitAtDashes(args);
     const parsed = parseFlags(UnrunFlags, context, "toolsx unrun-tests", split.own);
-    const built = try runBuild(context, parsed.step, split.build);
+    const built = try runBuild(context, try chooseStep(context, parsed.step), split.build);
 
     return @intFromBool(!try reportUnrun(context, built));
 }
@@ -227,7 +249,6 @@ pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
     }
 
     const argv = try std.mem.concat(arena, [:0]const u8, &.{ &.{"toolsx mutate"}, args });
-    if (try mutate_tool.initConfig(arena, io, argv)) return 0;
     var options = try mutate_tool.parseOptions(arena, io, argv);
     // The paths of the flags are relative to the project.
     if (!std.mem.eql(u8, options.dir, ".")) {
@@ -251,7 +272,7 @@ pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
 /// with the same root. Without one, the root has no modules.
 fn addBuildModules(context: Context, options: *mutate_tool.Options) !void {
     const arena = context.init.arena.allocator();
-    const found = try findModules(context, options.root, "test") orelse return;
+    const found = try findModules(context, options.root, options.test_step) orelse return;
     for (found[0].imports) |import| {
         const module = findModule(found, import) orelse continue;
         if (module.imports.len > 0) std.process.fatal(
@@ -311,8 +332,8 @@ const DocsFlags = struct {
     /// `name=path` of a module that the root imports. Without it, the modules
     /// come from the test program of the project.
     module: []const []const u8 = &.{},
-    /// The `zig build` step that shows the modules.
-    step: []const u8 = "test",
+    /// The `zig build` step that shows the modules, instead of the one in `toolsx.zon`.
+    step: ?[]const u8 = null,
     positional: struct { root: ?[]const u8 = null },
 
     pub const about = "Builds the API pages of a root file, serves them and opens them.";
@@ -359,7 +380,7 @@ fn buildPages(context: Context, root: []const u8, name: []const u8, parsed: Docs
     const alone = try compile(context, argv.items, null);
     if (alone.len == 0) return true;
     if (parsed.module.len > 0 or !hasBuildFile(io)) return fail(io, alone);
-    const command = try findCommand(context, root, parsed.step) orelse return fail(io, alone);
+    const command = try findCommand(context, root, try chooseStep(context, parsed.step)) orelse return fail(io, alone);
     const copy = try zig_build.docsArgs(arena, command.argv, name, docs_directory);
     const errors = try compile(context, copy, command.cwd);
     if (errors.len == 0) return true;
