@@ -5,13 +5,14 @@ project needs no change to use them.
 
 ## Install
 
-`toolsx` needs [stdx](../stdx) in the directory beside this one.
+You need Zig 0.17.1. In a clone of this repository, run:
 
 ```bash
 zig build -p ~/.local
 ```
 
-This puts `toolsx` in `~/.local/bin`.
+This puts `toolsx` in `~/.local/bin`. The build downloads
+[stdx](https://github.com/zmscode/stdx).
 
 ## Use
 
@@ -64,4 +65,16 @@ To check `toolsx` with itself:
 
 ```bash
 zig build run -- check
+```
+
+To build with your local copy of `stdx`:
+
+```bash
+zig build --fork=../stdx
+```
+
+To take a newer `stdx` from GitHub, give its commit:
+
+```bash
+zig fetch --save=stdx git+https://github.com/zmscode/stdx#<commit>
 ```

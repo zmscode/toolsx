@@ -13,8 +13,9 @@ beside it. Use `jj` commands for status, diffs and commits.
 
 ## Code
 
-`toolsx` depends on [stdx](../stdx) by path. `stdx` must not depend on `toolsx`,
-because Zig gives an error when two local packages depend on each other.
+`toolsx` takes [stdx](https://github.com/zmscode/stdx) from GitHub, at the commit
+in `build.zig.zon`. `stdx` must not depend on `toolsx`. To build with your local
+copy, run `zig build --fork=../stdx`.
 
 Obey the [style guide of stdx](../stdx/docs/style.md). Before you commit, run:
 

@@ -9,6 +9,7 @@
   to use them.
 - `toolsx.zon`, which sets the checks of `toolsx check`.
 - `-C <dir>` and `--zig=<path>`.
+- A clone of `toolsx` builds alone, because the build downloads `stdx` from GitHub.
 
 ### Changed
 
