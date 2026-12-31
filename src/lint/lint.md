@@ -1,6 +1,6 @@
 # lint
 
-Checks Zig source against the rules in the `.lint` section of `toolsx.zon`. A
+Checks Zig source against the rules in `.tools.lint` of `toolsx.zon`. A
 project with no rules there gets `default_rules` in [lint.zig](lint.zig). The
 linter reads syntax only and knows no types.
 
@@ -8,7 +8,7 @@ linter reads syntax only and knows no types.
 toolsx lint
 ```
 
-To check some paths in place of the `include` list:
+To check some paths in place of `included_paths`:
 
 ```bash
 toolsx lint src/zon
@@ -18,7 +18,7 @@ It exits with 1 when a `.reject` rule is broken or a file does not parse.
 
 ## The files
 
-The tool checks the paths that you give. Without paths, it checks the `include` list
+The tool checks the paths that you give. Without paths, it checks `included_paths`
 of the config, or the `.zig` files of the `.paths` in `build.zig.zon`.
 
 ## Config file
@@ -27,19 +27,21 @@ of the config, or the `.zig` files of the `.paths` in `build.zig.zon`.
 toolsx init
 ```
 
-This makes `toolsx.zon`, with the rules in its `.lint` section. It does not replace
-a file. A `.lint` section with no `.rules` keeps the default rules. In a `.rules`
+This makes `toolsx.zon`, with the rules in `.tools.lint`. It does not replace
+a file. A section with no `.rules` keeps the default rules. In a `.rules`
 list, a rule that is left out is `.allow`. To use a different file, add
 `--config=<file>`. It has the same form as `toolsx.zon`.
+
+The tool leaves out the `excluded_paths` of `.project`.
 
 ## Rules
 
 | Rule              | Finds                                                                     | Setting            |
 | ----------------- | ------------------------------------------------------------------------- | ------------------ |
-| `long_functions`  | A function over the limit. Functions that return a `type` are not counted | `lines_max` (60)   |
-| `abbreviations`   | A declared name on the banned list                                        | `banned`           |
+| `long_functions`  | A function over the limit. Functions that return a `type` are not counted | `line_count_max` (60) |
+| `abbreviations`   | A declared name on the banned list                                        | `banned_names`        |
 | `debug_print`     | `std.debug.print` outside a test                                          |                    |
-| `if_chains`       | An `if` chain with too many branches                                      | `branches_max` (3) |
+| `if_chains`       | An `if` chain with too many branches                                      | `branch_count_max` (3) |
 | `switch_else`     | `else` in a `switch` whose other prongs are all `.tag`                    |                    |
 | `minmax_prefix`   | A name that starts with `min_` or `max_`                                  |                    |
 | `unbounded_loops` | `while (true)` and `.unlimited`                                           |                    |
@@ -52,7 +54,7 @@ list, a rule that is left out is `.allow`. To use a different file, add
 | `.allow`  | Not checked. A rule that is left out is `.allow`                               |
 | `.warn`   | Printed                                                                        |
 | `.reject` | Printed, and the build fails                                                   |
-| `.log`    | Written to `log_path` (`zig-out/lint.log`), as a ZON list if it ends in `.zon` |
+| `.log`    | Written to `log_file_path` (`zig-out/lint.log`), as a ZON list if it ends in `.zon` |
 
 ## An exception
 

@@ -12,11 +12,11 @@ const lintSource = lint.lintSource;
 const every_rule: Rules = .{
     .long_functions = .{
         .level = .reject,
-        .lines_max = 3,
+        .line_count_max = 3,
     },
     .abbreviations = .{
         .level = .reject,
-        .banned = &.{ "arr", "tmp" },
+        .banned_names = &.{ "arr", "tmp" },
     },
     .debug_print = .{
         .level = .reject,
@@ -116,7 +116,7 @@ test "a .log finding is kept, not printed" {
     var terminal: std.Io.Writer.Allocating = .init(arena.allocator());
     var logged: std.ArrayList(Logged) = .empty;
     var tally: Tally = .{};
-    const rules: Rules = .{ .abbreviations = .{ .level = .log, .banned = &.{"tmp"} } };
+    const rules: Rules = .{ .abbreviations = .{ .level = .log, .banned_names = &.{"tmp"} } };
     const report: Report = .{
         .terminal = &terminal.writer,
         .arena = arena.allocator(),

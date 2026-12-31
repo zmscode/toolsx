@@ -1,4 +1,5 @@
-//! `toolsx.zon`, the config file of a project. Each tool has its own section.
+//! `toolsx.zon`, the config file of a project. `.project` holds the facts that
+//! more than one tool reads. `.tools` holds one section for each tool.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -6,6 +7,8 @@ const Io = std.Io;
 const zon = @import("stdx").zon;
 const lint = @import("lint/lint.zig");
 const mutate = @import("mutate/config.zig");
+const docs = @import("docs/config.zig");
+const project = @import("project.zig");
 
 /// The name of the config file, in the directory of the project.
 pub const file_name = "toolsx.zon";
@@ -14,22 +17,80 @@ pub const file_name = "toolsx.zon";
 const old_names = [_][]const u8{ "lint.zon", "mutate.zon" };
 
 /// The name of each check of `toolsx check`.
-pub const Check = enum { @"fmt-check", lint, @"test", @"unrun-tests" };
+pub const Check = enum { @"fmt-check", lint, @"test", @"unrun-tests", mutate };
+
+/// Who runs a tool: a person, or `toolsx check`.
+pub const Caller = enum { standalone, check };
+
+/// The settings of a tool when `check` runs it.
+pub fn WhenRunByCheck(comptime Override: type) type {
+    return union(enum) {
+        /// The tool uses its section in `.tools`.
+        same_as_standalone,
+        /// The settings given here replace those of the section.
+        override: Override,
+    };
+}
+
+/// The `.project` section.
+pub const Project = struct {
+    /// The root file for `mutate` and `docs`. Null means that the tool finds it.
+    root_source_file: ?[]const u8 = null,
+    /// The `zig build` step that runs the tests.
+    test_step_name: []const u8 = "test",
+    /// Files and directories that no tool checks. `load` adds the directories of
+    /// `project.skipped_directories`.
+    excluded_paths: []const []const u8 = &.{},
+};
+
+/// The `.tools.check` section.
+pub const CheckSettings = struct {
+    /// The checks, in order. Empty means each one but `mutate`.
+    tools_to_run_in_order: []const Check = &.{},
+    /// The tools that can behave differently in `check`.
+    settings_when_run_by_check: struct {
+        lint: WhenRunByCheck(lint.Override) = .same_as_standalone,
+        mutate: WhenRunByCheck(mutate.Override) = .same_as_standalone,
+    } = .{},
+};
 
 /// The whole file. A section that the file leaves out keeps its defaults.
 pub const Config = struct {
-    /// The `zig build` step that runs the tests. More than one tool uses it.
-    test_step: []const u8 = "test",
-    /// The settings of `toolsx check`.
-    check: struct {
-        /// The checks, in order. Empty means all of them.
-        run: []const Check = &.{},
+    project: Project = .{},
+    tools: struct {
+        check: CheckSettings = .{},
+        lint: lint.Config = .{},
+        mutate: mutate.Config = .{},
+        docs: docs.Config = .{},
     } = .{},
-    /// The settings of `toolsx lint`.
-    lint: lint.Config = .{},
-    /// The settings of `toolsx mutate`.
-    mutate: mutate.Config = .{},
+
+    /// The settings of `lint` for this caller.
+    pub fn lintSettings(config: Config, caller: Caller) lint.Config {
+        const by_check = config.tools.check.settings_when_run_by_check.lint;
+
+        return resolve(config.tools.lint, by_check, caller);
+    }
+
+    /// The settings of `mutate` for this caller.
+    pub fn mutateSettings(config: Config, caller: Caller) mutate.Config {
+        const by_check = config.tools.check.settings_when_run_by_check.mutate;
+
+        return resolve(config.tools.mutate, by_check, caller);
+    }
 };
+
+/// `section`, with the override of `check` on top when `check` is the caller.
+fn resolve(section: anytype, by_check: anytype, caller: Caller) @TypeOf(section) {
+    if (caller == .standalone or by_check == .same_as_standalone) return section;
+
+    var result = section;
+    const override = by_check.override;
+    inline for (@typeInfo(@TypeOf(override)).@"struct".field_names) |name| {
+        if (@field(override, name)) |value| @field(result, name) = value;
+    }
+
+    return result;
+}
 
 /// The text of a new `toolsx.zon`. The lint rules are not comments, because a rule
 /// that is left out of `.rules` is `.allow`.
@@ -37,48 +98,76 @@ pub const template =
     \\// The settings of `toolsx`. A line with `//` shows a default.
     \\// To change it, remove the `//` and edit it.
     \\.{
-    \\    // The `zig build` step that runs the tests.
-    \\    // .test_step = "test",
-    \\
-    \\    .check = .{
-    \\        // The checks of `toolsx check`, in order. Empty means all of them:
-    \\        // .@"fmt-check", .lint, .@"test" and .@"unrun-tests".
-    \\        // .run = .{},
+    \\    // Facts that more than one tool reads.
+    \\    .project = .{
+    \\        // The root file for `mutate` and `docs`. null finds it.
+    \\        // .root_source_file = null,
+    \\        // The `zig build` step that runs the tests.
+    \\        // .test_step_name = "test",
+    \\        // Files and directories that no tool checks, such as "src/generated".
+    \\        // No tool checks .zig-cache, zig-out, zig-pkg or vendor.
+    \\        // .excluded_paths = .{},
     \\    },
     \\
-    \\    .lint = .{
-    \\        // The paths to check. Empty means the `.paths` of build.zig.zon.
-    \\        // .include = .{},
-    \\        // .exclude = .{ ".zig-cache", "zig-out", "zig-pkg", "vendor" },
-    \\        // .log_path = "zig-out/lint.log",
+    \\    .tools = .{
+    \\        .check = .{
+    \\            // The checks, in order. Empty means .@"fmt-check", .lint, .@"test"
+    \\            // and .@"unrun-tests". You can add .mutate.
+    \\            // .tools_to_run_in_order = .{},
     \\
-    \\        // .allow: not checked. .warn: reported. .reject: reported, and the check fails.
-    \\        // .log: not printed, written to `log_path`.
-    \\        // A rule that you remove from this list is .allow.
-    \\        // One exception: `// lint:allow <rule>: <reason>` on the line or the line above.
-    \\        .rules = .{
-    \\            .long_functions = .{ .level = .reject, .lines_max = 60 },
-    \\            .abbreviations = .{ .level = .warn, .banned = .{ "arr", "tmp", "temp" } },
-    \\            .debug_print = .{ .level = .reject },
-    \\            .if_chains = .{ .level = .reject, .branches_max = 3 },
-    \\            .switch_else = .{ .level = .reject },
-    \\            .minmax_prefix = .{ .level = .warn },
-    \\            .unbounded_loops = .{ .level = .allow },
-    \\            .index_names = .{ .level = .allow },
+    \\            // How a tool behaves in `check`. `.same_as_standalone` uses its
+    \\            // section below. `.{ .override = .{ ... } }` changes some settings.
+    \\            .settings_when_run_by_check = .{
+    \\                // .lint = .same_as_standalone,
+    \\                // .mutate = .same_as_standalone,
+    \\            },
     \\        },
-    \\    },
     \\
-    \\    .mutate = .{
-    \\        // Parallel processes. 0 uses one for each CPU.
-    \\        // .jobs = 0,
-    \\        // Parallel builds of single mutants. 0 uses half of the jobs.
-    \\        // .builds = 0,
-    \\        // Memory for all programs together, in MB. 0 uses half of the computer.
-    \\        // .memory = 0,
-    \\        // .debug or .safe. .safe gives faster tests and a slower build.
-    \\        // .optimize = .debug,
-    \\        // Run at most one mutant for each line.
-    \\        // .one_per_line = false,
+    \\        .lint = .{
+    \\            // The paths to check. Empty means the `.paths` of build.zig.zon.
+    \\            // .included_paths = .{},
+    \\            // .log_file_path = "zig-out/lint.log",
+    \\
+    \\            // .allow: not checked. .warn: reported. .reject: the check fails.
+    \\            // .log: not printed, written to `log_file_path`.
+    \\            // A rule that you remove from this list is .allow.
+    \\            // One exception: `// lint:allow <rule>: <reason>` on the line or above.
+    \\            .rules = .{
+    \\                .long_functions = .{ .level = .reject, .line_count_max = 60 },
+    \\                .abbreviations = .{ .level = .warn, .banned_names = .{ "arr", "tmp", "temp" } },
+    \\                .debug_print = .{ .level = .reject },
+    \\                .if_chains = .{ .level = .reject, .branch_count_max = 3 },
+    \\                .switch_else = .{ .level = .reject },
+    \\                .minmax_prefix = .{ .level = .warn },
+    \\                .unbounded_loops = .{ .level = .allow },
+    \\                .index_names = .{ .level = .allow },
+    \\            },
+    \\        },
+    \\
+    \\        .mutate = .{
+    \\            // Empty means the `.paths` of build.zig.zon.
+    \\            // .source_paths_to_mutate = .{},
+    \\            // .work_directory_path = ".zig-cache/mutate",
+    \\            // Only the lines that changed since a git ref, such as "main".
+    \\            // .only_lines_changed_since_git_ref = null,
+    \\            // .one_mutant_per_line_max = false,
+    \\            // null uses one process for each CPU.
+    \\            // .parallel_process_count = null,
+    \\            // null uses half of the processes.
+    \\            // .parallel_build_count = null,
+    \\            // null uses half of the memory of the computer.
+    \\            // .memory_megabytes_max = null,
+    \\            // .debug or .safe. .safe gives faster tests and a slower build.
+    \\            // .build_optimize_mode = .debug,
+    \\            // The run fails below this share of caught mutants. null sets no limit.
+    \\            // .caught_mutants_percent_min = null,
+    \\        },
+    \\
+    \\        .docs = .{
+    \\            // 0 selects a free port.
+    \\            // .server_port = 47180,
+    \\            // .open_in_browser_after_start = true,
+    \\        },
     \\    },
     \\}
     \\
@@ -106,12 +195,21 @@ pub fn load(
     const name = path orelse file_name;
     // The result lives as long as `arena`, so it is not freed here.
     const parsed = zon.read(Config, arena, io, dir, name, options) catch |err| {
-        if (err == error.FileNotFound and path == null) return .{};
+        if (err == error.FileNotFound and path == null) return withSkipped(arena, .{});
         if (err == error.ParseZon) std.process.fatal("{s}", .{errors.written()});
         std.process.fatal("cannot read {s}: {t}", .{ name, err });
     };
 
-    return parsed.value;
+    return withSkipped(arena, parsed.value);
+}
+
+/// `config`, with the directories that no tool checks added to its own list.
+fn withSkipped(arena: Allocator, config: Config) Allocator.Error!Config {
+    var result = config;
+    const lists: []const []const []const u8 = &.{ &project.skipped_directories, config.project.excluded_paths };
+    result.project.excluded_paths = try std.mem.concat(arena, []const u8, lists);
+
+    return result;
 }
 
 /// Without this, the settings of an old file stop to apply with no message.
@@ -123,7 +221,7 @@ fn refuseOldFiles(io: Io, dir: Io.Dir) !void {
             return err;
         };
         std.process.fatal(
-            "{s} is not read. Move its settings to the .{s} section of {s}, then delete it.",
+            "{s} is not read. Move its settings to .tools.{s} in {s}, then delete it.",
             .{ name, std.fs.path.stem(name), file_name },
         );
     }

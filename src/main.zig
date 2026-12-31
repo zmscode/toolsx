@@ -14,7 +14,7 @@ const usage =
     \\usage: toolsx [-C <dir>] [--zig=<path>] <command> [options]
     \\
     \\commands:
-    \\  check [check...]   run fmt-check, lint, test and unrun-tests, or only those given
+    \\  check [check...]   run fmt-check, lint, test and unrun-tests, or those given
     \\  fmt-check          fail when a file does not have the format of `zig fmt`
     \\  lint [path...]     check the source against toolsx.zon, or the default rules
     \\  unrun-tests        fail when a test never runs
@@ -64,9 +64,9 @@ pub fn main(init: std.process.Init) !u8 {
     switch (chosen) {
         .check => return check.run(context, rest),
         .@"fmt-check" => return commands.fmtCheck(context, rest),
-        .lint => return commands.lint(context, rest),
+        .lint => return commands.lint(context, rest, .standalone),
         .@"unrun-tests" => return commands.unrunTests(context, rest),
-        .mutate => return commands.mutate(context, rest),
+        .mutate => return commands.mutate(context, rest, null),
         .docs => return commands.docs(context, rest),
         .init => return commands.initConfig(context, rest),
         .help => try style.writeUsage(io, .stdout(), color.out, usage),

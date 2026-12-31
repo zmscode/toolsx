@@ -36,3 +36,11 @@ test "defaultRoot prefers src/root.zig" {
 
     try testing.expectEqualStrings("src/main.zig", root.?);
 }
+
+test "isExcluded matches a path and what is inside it" {
+    const excluded: []const []const u8 = &.{ "./src/generated/", "vendor" };
+
+    try std.testing.expect(project.isExcluded("src/generated/a.zig", excluded));
+    try std.testing.expect(project.isExcluded("vendor", excluded));
+    try std.testing.expect(!project.isExcluded("vendored.zig", excluded));
+}

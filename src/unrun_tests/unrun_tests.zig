@@ -693,6 +693,8 @@ pub fn report(
     built: zig_build.Result,
     /// The directories and `.zig` files to check.
     paths: []const []const u8,
+    /// The files and directories that are not checked.
+    excluded: []const []const u8,
 ) !bool {
     if (built.commands.len == 0) {
         try style.print(terminal, .failure, "error:", .{});
@@ -701,7 +703,11 @@ pub fn report(
         return false;
     }
     const programs = try listPrograms(arena, gpa, io, terminal, built) orelse return false;
-    const sources = try readSources(arena, io, try collectPaths(arena, io, paths), terminal);
+    var checked: std.ArrayList([]const u8) = .empty;
+    for (try collectPaths(arena, io, paths)) |path| {
+        if (!project.isExcluded(path, excluded)) try checked.append(arena, path);
+    }
+    const sources = try readSources(arena, io, checked.items, terminal);
     for (programs) |program| try markRun(arena, sources, program);
 
     return try writeReport(sources, terminal) == 0;

@@ -94,6 +94,9 @@ pub fn fmtCheck(context: Context, args: []const [:0]const u8) !u8 {
 
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(arena, &.{ context.zig, "fmt", "--check" });
+    for ((try loadConfig(context)).project.excluded_paths) |path| {
+        try argv.appendSlice(arena, &.{ "--exclude", path });
+    }
     try argv.appendSlice(arena, entries);
     // `zig fmt` writes from the start of a redirected file, over the lines before it.
     const output = try std.process.run(context.init.gpa, io, .{ .argv = argv.items });
@@ -117,7 +120,7 @@ pub fn fmtCheck(context: Context, args: []const [:0]const u8) !u8 {
 }
 
 /// `toolsx lint [--config=<file>] [path...]`.
-pub fn lint(context: Context, args: []const [:0]const u8) !u8 {
+pub fn lint(context: Context, args: []const [:0]const u8, caller: config_file.Caller) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     if (hasHelp(args)) {
@@ -146,14 +149,16 @@ pub fn lint(context: Context, args: []const [:0]const u8) !u8 {
 
     const settings = try config_file.load(arena, io, .cwd(), config);
 
-    return lint_tool.run(context.init, settings.lint, argv.items, context.color.out);
+    const excluded = settings.project.excluded_paths;
+
+    return lint_tool.run(context.init, settings.lintSettings(caller), excluded, argv.items, context.color.out);
 }
 
 const lint_usage =
     \\usage: toolsx lint [--config=<file>] [path...]
     \\
     \\It checks the paths, or the `include` list of the config, or the `.paths` of
-    \\build.zig.zon. The config is the .lint section of toolsx.zon, if there is one.
+    \\build.zig.zon. The config is .tools.lint of toolsx.zon, if there is one.
     \\`toolsx init` makes that file.
     \\
 ;
@@ -172,9 +177,13 @@ pub fn initConfig(context: Context, args: []const [:0]const u8) !u8 {
 /// The step of `--step`, or the `test_step` of `toolsx.zon`.
 fn chooseStep(context: Context, given: ?[]const u8) ![]const u8 {
     if (given) |step| return step;
-    const arena = context.init.arena.allocator();
 
-    return (try config_file.load(arena, context.init.io, .cwd(), null)).test_step;
+    return (try loadConfig(context)).project.test_step_name;
+}
+
+/// The `toolsx.zon` of the project, or the defaults.
+fn loadConfig(context: Context) !config_file.Config {
+    return config_file.load(context.init.arena.allocator(), context.init.io, .cwd(), null);
 }
 
 /// The flags of `toolsx unrun-tests`.
@@ -228,7 +237,8 @@ pub fn reportUnrun(context: Context, built: zig_build.Result) !bool {
     var buffer: [4096]u8 = undefined;
     var stdout = Io.File.stdout().writerStreaming(io, &buffer);
     const terminal: Io.Terminal = .{ .writer = &stdout.interface, .mode = context.color.out };
-    const passed = try unrun_tool.report(arena, context.init.gpa, io, terminal, built, paths);
+    const excluded = (try loadConfig(context)).project.excluded_paths;
+    const passed = try unrun_tool.report(arena, context.init.gpa, io, terminal, built, paths, excluded);
     if (!built.passed) {
         try style.print(terminal, .warning, "note:", .{});
         try stdout.interface.writeAll(" zig build failed, so this result can be incomplete.\n");
@@ -239,7 +249,14 @@ pub fn reportUnrun(context: Context, built: zig_build.Result) !bool {
 }
 
 /// `toolsx mutate`. The flags are those of the tool.
-pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
+pub fn mutate(
+    /// The process.
+    context: Context,
+    /// The flags.
+    args: []const [:0]const u8,
+    /// The `zig build` run of `check`. Null when `mutate` runs alone.
+    built_by_check: ?zig_build.Result,
+) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     if (hasHelp(args)) {
@@ -249,7 +266,8 @@ pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
     }
 
     const argv = try std.mem.concat(arena, [:0]const u8, &.{ &.{"toolsx mutate"}, args });
-    var options = try mutate_tool.parseOptions(arena, io, argv);
+    const caller: config_file.Caller = if (built_by_check == null) .standalone else .check;
+    var options = try mutate_tool.parseOptions(arena, io, argv, caller);
     // The paths of the flags are relative to the project.
     if (!std.mem.eql(u8, options.dir, ".")) {
         try std.process.setCurrentPath(io, options.dir);
@@ -263,16 +281,16 @@ pub fn mutate(context: Context, args: []const [:0]const u8) !u8 {
     }
     if (options.package_paths.items.len == 0) try options.package_paths.appendSlice(arena, try sourceEntries(context));
     if (std.mem.eql(u8, options.zig, "zig")) options.zig = context.zig;
-    if (options.modules.items.len == 0 and !options.list) try addBuildModules(context, &options);
+    if (options.modules.items.len == 0 and !options.list) try addBuildModules(context, &options, built_by_check);
 
     return mutate_tool.run(context.init, options, context.color.out);
 }
 
 /// Adds the modules that the root imports, from the test program of the project
 /// with the same root. Without one, the root has no modules.
-fn addBuildModules(context: Context, options: *mutate_tool.Options) !void {
+fn addBuildModules(context: Context, options: *mutate_tool.Options, built: ?zig_build.Result) !void {
     const arena = context.init.arena.allocator();
-    const found = try findModules(context, options.root, options.test_step) orelse return;
+    const found = try findModules(context, options.root, options.test_step, built) orelse return;
     for (found[0].imports) |import| {
         const module = findModule(found, import) orelse continue;
         if (module.imports.len > 0) std.process.fatal(
@@ -286,22 +304,28 @@ fn addBuildModules(context: Context, options: *mutate_tool.Options) !void {
 
 /// The modules of the test program of the project whose root is `root`, the root
 /// module first. Null when the project has no such program.
-fn findModules(context: Context, root: []const u8, step: []const u8) !?[]const zig_build.Module {
+fn findModules(
+    context: Context,
+    root: []const u8,
+    step: []const u8,
+    built: ?zig_build.Result,
+) !?[]const zig_build.Module {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     if (!hasBuildFile(io)) return null;
 
-    const command = try findCommand(context, root, step) orelse return null;
+    const command = try findCommand(context, root, step, built) orelse return null;
 
     return try zig_build.modules(arena, command.argv);
 }
 
-/// The test compile of the project whose root is `root`.
-fn findCommand(context: Context, root: []const u8, step: []const u8) !?zig_build.Command {
+/// The test compile of the project whose root is `root`. Without `known`, it runs
+/// `step`.
+fn findCommand(context: Context, root: []const u8, step: []const u8, known: ?zig_build.Result) !?zig_build.Command {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     const wanted = Io.Dir.cwd().realPathFileAlloc(io, root, arena) catch return null;
-    const built = try runBuild(context, step, &.{});
+    const built = known orelse try runBuild(context, step, &.{});
 
     for (built.commands) |command| {
         const path = try zig_build.rootPath(arena, command) orelse continue;
@@ -326,7 +350,7 @@ fn findModule(found: []const zig_build.Module, import: []const u8) ?zig_build.Mo
 /// The flags of `toolsx docs`.
 const DocsFlags = struct {
     /// The port of the server. 0 lets the system select a free port.
-    port: u16 = 47180,
+    port: ?u16 = null,
     /// Do not open a browser.
     no_open_browser: bool = false,
     /// `name=path` of a module that the root imports. Without it, the modules
@@ -345,7 +369,9 @@ pub fn docs(context: Context, args: []const [:0]const u8) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     const manifest = try project.readManifest(arena, io);
-    const root = parsed.positional.root orelse try project.defaultRoot(arena, io, manifest) orelse
+    const config = try loadConfig(context);
+    const root = parsed.positional.root orelse config.project.root_source_file orelse
+        try project.defaultRoot(arena, io, manifest) orelse
         std.process.fatal("give the root file, such as src/root.zig", .{});
     const name = manifest.name orelse std.fs.path.stem(root);
 
@@ -353,8 +379,8 @@ pub fn docs(context: Context, args: []const [:0]const u8) !u8 {
     if (!try buildPages(context, root, name, parsed)) return 1;
     try docs_tool.serve(context.init, .{
         .dir = docs_directory,
-        .port = parsed.port,
-        .no_open_browser = parsed.no_open_browser,
+        .port = parsed.port orelse config.tools.docs.server_port,
+        .no_open_browser = parsed.no_open_browser or !config.tools.docs.open_in_browser_after_start,
         .source = std.fs.path.dirname(root) orelse ".",
     });
 
@@ -380,7 +406,7 @@ fn buildPages(context: Context, root: []const u8, name: []const u8, parsed: Docs
     const alone = try compile(context, argv.items, null);
     if (alone.len == 0) return true;
     if (parsed.module.len > 0 or !hasBuildFile(io)) return fail(io, alone);
-    const command = try findCommand(context, root, try chooseStep(context, parsed.step)) orelse return fail(io, alone);
+    const command = try findCommand(context, root, try chooseStep(context, parsed.step), null) orelse return fail(io, alone);
     const copy = try zig_build.docsArgs(arena, command.argv, name, docs_directory);
     const errors = try compile(context, copy, command.cwd);
     if (errors.len == 0) return true;

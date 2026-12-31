@@ -181,14 +181,29 @@ and no test reaches 29 mutants.
 
 ## Config file
 
-`toolsx mutate` reads the `.mutate` section of `toolsx.zon` in the project
-directory. It holds the settings that stay the same between runs: `jobs`,
-`builds`, `memory`, `optimize` and `one_per_line`. `toolsx init` makes the file.
+`toolsx mutate` reads `.tools.mutate` of `toolsx.zon` in the project directory, and
+`.project`. `toolsx init` makes the file.
 
-A flag overrides the file, and the file overrides the default. No flag sets
-`one_per_line` back to `false`. A misspelled setting is an error.
+| Setting                             | Flag             |
+| ----------------------------------- | ---------------- |
+| `.source_paths_to_mutate`           | `--src`          |
+| `.work_directory_path`              | `--work`         |
+| `.only_lines_changed_since_git_ref` | `--since`        |
+| `.one_mutant_per_line_max`              | `--one-per-line` |
+| `.parallel_process_count`           | `--jobs`         |
+| `.parallel_build_count`             | `--builds`       |
+| `.memory_megabytes_max`             | `--memory`       |
+| `.build_optimize_mode`              | `--optimize`     |
+| `.caught_mutants_percent_min`       | none             |
 
-To use a different file, add `--config <path>`. It has the same form as
+With `.caught_mutants_percent_min`, the run fails when tests catch a lower percent of
+the mutants that they reach. It also fails when they reach none of them.
+
+In an override of `check`, 0 gives a number back to the tool, and `""` mutates each
+line.
+
+A flag overrides the file, and the file overrides the default. A misspelled setting
+is an error. To use a different file, add `--config <path>`. It has the same form as
 `toolsx.zon`, and the path is relative to the project directory.
 
 ## The project
@@ -270,7 +285,7 @@ mutant. Put `// mutate:skip` on a line to exclude its mutants.
 | `mutate.zig` | Copies the project, builds, runs and reports.           |
 | `sites.zig`  | Finds the mutants and writes the changed copy.          |
 | `runner.zig` | The test runner that forks one process for each mutant. |
-| `config.zig` | The settings of the `.mutate` section.                  |
+| `config.zig` | The settings of `.tools.mutate`.                        |
 | `select.zig` | `--since`, `--one-per-line` and the last catching test. |
 | `inputs.zig` | Makes the random inputs for fuzz tests.                 |
 | `memory.zig` | Reads the memory footprint of a process.                |

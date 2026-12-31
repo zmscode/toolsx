@@ -21,10 +21,10 @@ const style = @import("../style.zig");
 const Level = enum { allow, warn, reject, log };
 
 pub const Rules = struct {
-    long_functions: struct { level: Level = .allow, lines_max: u32 = 60 } = .{},
-    abbreviations: struct { level: Level = .allow, banned: []const []const u8 = &.{} } = .{},
+    long_functions: struct { level: Level = .allow, line_count_max: u32 = 60 } = .{},
+    abbreviations: struct { level: Level = .allow, banned_names: []const []const u8 = &.{} } = .{},
     debug_print: struct { level: Level = .allow } = .{},
-    if_chains: struct { level: Level = .allow, branches_max: u32 = 3 } = .{},
+    if_chains: struct { level: Level = .allow, branch_count_max: u32 = 3 } = .{},
     switch_else: struct { level: Level = .allow } = .{},
     minmax_prefix: struct { level: Level = .allow } = .{},
     unbounded_loops: struct { level: Level = .allow } = .{},
@@ -36,7 +36,7 @@ pub const Rule = std.meta.FieldEnum(Rules);
 /// The rules of a project whose config gives none.
 pub const default_rules: Rules = .{
     .long_functions = .{ .level = .reject },
-    .abbreviations = .{ .level = .warn, .banned = &.{ "arr", "tmp", "temp" } },
+    .abbreviations = .{ .level = .warn, .banned_names = &.{ "arr", "tmp", "temp" } },
     .debug_print = .{ .level = .reject },
     .if_chains = .{ .level = .reject },
     .switch_else = .{ .level = .reject },
@@ -46,12 +46,18 @@ pub const default_rules: Rules = .{
 /// The `.lint` section of `toolsx.zon`.
 pub const Config = struct {
     /// The paths to check. Empty means the `--default` paths.
-    include: []const []const u8 = &.{},
-    /// The paths to leave out.
-    exclude: []const []const u8 = &project.skipped_directories,
+    included_paths: []const []const u8 = &.{},
     /// The file for the findings of level `.log`.
-    log_path: []const u8 = "zig-out/lint.log",
+    log_file_path: []const u8 = "zig-out/lint.log",
     /// Null means `default_rules`. In a list of rules, a rule that is left out is `.allow`.
+    rules: ?Rules = null,
+};
+
+/// The settings that `check` can change. Null keeps the value of `.lint`.
+pub const Override = struct {
+    included_paths: ?[]const []const u8 = null,
+    log_file_path: ?[]const u8 = null,
+    /// Replaces the whole list of rules.
     rules: ?Rules = null,
 };
 
@@ -223,12 +229,12 @@ fn checkFunction(file: *File, node: Ast.Node.Index) !void {
     const first_line = tree.tokenLocation(0, tree.firstToken(node)).line;
     const last_line = tree.tokenLocation(0, tree.lastToken(node)).line;
     const line_count = last_line - first_line + 1;
-    const lines_max = file.rules.long_functions.lines_max;
-    if (line_count <= lines_max) return;
+    const line_count_max = file.rules.long_functions.line_count_max;
+    if (line_count <= line_count_max) return;
 
     const name = proto.name_token.?;
     try file.report(name, .long_functions, "function '{s}' is {d} lines, the limit is {d}", .{
-        file.text(name), line_count, lines_max,
+        file.text(name), line_count, line_count_max,
     });
 }
 
@@ -244,11 +250,11 @@ fn checkIfChain(file: *File, node: Ast.Node.Index) !void {
         maybe_else = next.ast.else_expr.unwrap();
     }
 
-    const branches_max = file.rules.if_chains.branches_max;
-    if (branch_count <= branches_max) return;
+    const branch_count_max = file.rules.if_chains.branch_count_max;
+    if (branch_count <= branch_count_max) return;
 
     try file.report(head.ast.if_token, .if_chains, "if chain has {d} branches, the limit is {d}", .{
-        branch_count, branches_max,
+        branch_count, branch_count_max,
     });
 }
 
@@ -331,7 +337,7 @@ fn checkTokens(file: *File) !void {
 fn checkName(file: *File, token: Ast.TokenIndex) !void {
     const name = file.text(token);
 
-    for (file.rules.abbreviations.banned) |banned| {
+    for (file.rules.abbreviations.banned_names) |banned| {
         if (!std.mem.eql(u8, name, banned)) continue;
 
         try file.report(token, .abbreviations, "name '{s}' says nothing about its use", .{name});
@@ -460,15 +466,6 @@ pub fn lintSource(
     }
 }
 
-fn isExcluded(path: []const u8, exclude: []const []const u8) bool {
-    for (exclude) |prefix| {
-        if (!std.mem.startsWith(u8, path, prefix)) continue;
-        if (path.len == prefix.len or path[prefix.len] == '/') return true;
-    }
-
-    return false;
-}
-
 /// The `.zig` files of `include`, sorted, so that the output is the same on each run.
 fn collectPaths(
     arena: Allocator,
@@ -480,7 +477,7 @@ fn collectPaths(
 
     for (include) |entry_path| {
         if (std.mem.endsWith(u8, entry_path, ".zig")) {
-            if (!isExcluded(entry_path, exclude)) try paths.append(arena, entry_path);
+            if (!project.isExcluded(entry_path, exclude)) try paths.append(arena, entry_path);
             continue;
         }
 
@@ -498,7 +495,7 @@ fn collectPaths(
                 try arena.dupe(u8, entry.path)
             else
                 try std.fmt.allocPrint(arena, "{s}/{s}", .{ base, entry.path });
-            if (!isExcluded(path, exclude)) try paths.append(arena, path);
+            if (!project.isExcluded(path, exclude)) try paths.append(arena, path);
         }
     }
 
@@ -606,6 +603,8 @@ pub fn run(
     init: std.process.Init,
     /// The `.lint` section of the config.
     config: Config,
+    /// The paths that the project excludes.
+    excluded: []const []const u8,
     /// The paths.
     args: []const [:0]const u8,
     /// The colour mode of the output.
@@ -615,8 +614,8 @@ pub fn run(
     const io = init.io;
 
     const rules = config.rules orelse default_rules;
-    const include = try chooseIncluded(arena, io, args, config.include);
-    const paths = try collectPaths(arena, io, include, config.exclude);
+    const include = try chooseIncluded(arena, io, args, config.included_paths);
+    const paths = try collectPaths(arena, io, include, excluded);
 
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
@@ -635,10 +634,10 @@ pub fn run(
         try lintSource(file_arena.allocator(), rules, path, source, &tally, report);
     }
 
-    if (usesLog(rules)) try writeLogFile(init.gpa, io, config.log_path, logged.items);
+    if (usesLog(rules)) try writeLogFile(init.gpa, io, config.log_file_path, logged.items);
     try writeSummary(tally, .{ .writer = out, .mode = mode });
     if (tally.logged_count > 0) {
-        try out.print("logged: {d}, see {s}\n", .{ tally.logged_count, config.log_path });
+        try out.print("logged: {d}, see {s}\n", .{ tally.logged_count, config.log_file_path });
     }
     try out.flush();
 

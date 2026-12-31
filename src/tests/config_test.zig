@@ -14,22 +14,50 @@ fn expectConfig(expected: Config, source: []const u8) !void {
 }
 
 test "a setting that the file leaves out keeps its default" {
-    try expectConfig(.{ .mutate = .{ .jobs = 3 } }, ".{ .mutate = .{ .jobs = 3 } }");
-    try expectConfig(.{ .test_step = "unit" }, ".{ .test_step = \"unit\" }");
-    try expectConfig(.{ .check = .{ .run = &.{ .lint, .@"test" } } }, ".{ .check = .{ .run = .{ .lint, .@\"test\" } } }");
+    try expectConfig(.{ .project = .{ .test_step_name = "unit" } }, ".{ .project = .{ .test_step_name = \"unit\" } }");
+    try expectConfig(
+        .{ .tools = .{ .mutate = .{ .parallel_process_count = 3 } } },
+        ".{ .tools = .{ .mutate = .{ .parallel_process_count = 3 } } }",
+    );
+    try expectConfig(
+        .{ .tools = .{ .check = .{ .tools_to_run_in_order = &.{ .lint, .mutate } } } },
+        ".{ .tools = .{ .check = .{ .tools_to_run_in_order = .{ .lint, .mutate } } } }",
+    );
 }
 
-test "a lint section without rules keeps the default rules" {
-    const parsed = try zon.parse(Config, testing.allocator, ".{ .lint = .{ .include = .{\"src\"} } }", .{});
+test "check changes only the settings that its override gives" {
+    const source =
+        \\.{ .tools = .{
+        \\    .check = .{ .settings_when_run_by_check = .{
+        \\        .mutate = .{ .override = .{ .parallel_process_count = 2 } },
+        \\    } },
+        \\    .mutate = .{ .parallel_process_count = 8, .memory_megabytes_max = 100 },
+        \\} }
+    ;
+    const parsed = try zon.parse(Config, testing.allocator, source, .{});
     defer parsed.deinit();
 
-    try testing.expectEqual(null, parsed.value.lint.rules);
+    const alone = parsed.value.mutateSettings(.standalone);
+    const checked = parsed.value.mutateSettings(.check);
+
+    try testing.expectEqual(8, alone.parallel_process_count);
+    try testing.expectEqual(2, checked.parallel_process_count);
+    try testing.expectEqual(100, checked.memory_megabytes_max);
 }
 
-test "a misspelled name is an error" {
-    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .mutat = .{} }"));
-    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .mutate = .{ .job = 3 } }"));
-    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .check = .{ .run = .{.lnt} } }"));
+test "a tool that is the same as standalone keeps its section in check" {
+    const source = ".{ .tools = .{ .lint = .{ .included_paths = .{\"src\"} } } }";
+    const parsed = try zon.parse(Config, testing.allocator, source, .{});
+    defer parsed.deinit();
+
+    try testing.expectEqualDeep(parsed.value.lintSettings(.standalone), parsed.value.lintSettings(.check));
+    try testing.expectEqual(null, parsed.value.tools.lint.rules);
+}
+
+test "a misspelled or unbuilt name is an error" {
+    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tool = .{} }"));
+    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tools = .{ .bench = .{} } }"));
+    try testing.expectError(error.ParseZon, expectConfig(.{}, ".{ .tools = .{ .mutate = .{ .jobs = 3 } } }"));
 }
 
 // `template` is written by hand, so this finds a setting that is out of date.
@@ -45,7 +73,7 @@ test "the template changes nothing, also with each default in use" {
         try source.append(testing.allocator, '\n');
     }
 
-    const expected: Config = .{ .lint = .{ .rules = lint.default_rules } };
+    const expected: Config = .{ .tools = .{ .lint = .{ .rules = lint.default_rules } } };
     try expectConfig(expected, config.template);
     try expectConfig(expected, source.items);
 }
@@ -59,4 +87,20 @@ test "writeTemplate makes a file and does not replace one" {
     var buffer: [4096]u8 = undefined;
     try testing.expectEqualStrings(config.template, try dir.readFile(testing.io, config.file_name, &buffer));
     try testing.expectError(error.PathAlreadyExists, config.writeTemplate(testing.io, dir));
+}
+
+test "load adds the fixed directories to the excluded paths" {
+    var tmp_dir = testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    const dir = tmp_dir.dir;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const source = ".{ .project = .{ .excluded_paths = .{\"generated\"} } }";
+    try dir.writeFile(testing.io, .{ .sub_path = config.file_name, .data = source });
+
+    const loaded = try config.load(arena.allocator(), testing.io, dir, null);
+
+    const excluded = loaded.project.excluded_paths;
+    try testing.expectEqualStrings(".zig-cache", excluded[0]);
+    try testing.expectEqualStrings("generated", excluded[excluded.len - 1]);
 }

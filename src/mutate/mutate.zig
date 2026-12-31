@@ -15,13 +15,14 @@ const sites = @import("sites.zig");
 const select = @import("select.zig");
 const memory = @import("memory.zig");
 const config_file = @import("../config.zig");
+const project_files = @import("../project.zig");
 const style = @import("../style.zig");
 
 pub const usage =
     \\usage: toolsx mutate [options] [root.zig]
     \\
     \\  --dir <path>         the project directory (default: .)
-    \\  --config <path>      a file in place of toolsx.zon, for its .mutate section
+    \\  --config <path>      a file in place of toolsx.zon, for its .tools.mutate
     \\  --src <path>         mutate the .zig files under this path (repeatable, default: src)
     \\  --module <name=path> a module that the root imports (repeatable)
     \\  --work <path>        the work directory (default: .zig-cache/mutate)
@@ -58,6 +59,8 @@ pub const Options = struct {
     sources: std.ArrayList([]const u8) = .empty,
     /// The `.paths` of the project's package, used when there is no `--src`.
     package_paths: std.ArrayList([]const u8) = .empty,
+    /// The files and directories that get no mutants.
+    excluded: []const []const u8 = &.{},
     modules: std.ArrayList(Module) = .empty,
     only: std.ArrayList([]const u8) = .empty,
     work: []const u8 = ".zig-cache/mutate",
@@ -72,6 +75,8 @@ pub const Options = struct {
     list: bool = false,
     since: ?[]const u8 = null,
     one_per_line: bool = false,
+    /// The run fails below this score. 0 sets no limit.
+    caught_percent_min: u8 = 0,
     alone: bool = false,
     all_tests: bool = false,
     order: Order = .time,
@@ -161,23 +166,37 @@ pub fn run(init: std.process.Init, parsed: Options, color: Io.Terminal.Mode) !u8
     return mutate(&context);
 }
 
-/// Reads the flags, and the `.mutate` section of `toolsx.zon` under them. `args[0]`
-/// is the name of the program.
-pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8) !Options {
+/// Reads the flags, and the settings of `toolsx.zon` under them. `args[0]` is the
+/// name of the program.
+pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8, caller: config_file.Caller) !Options {
     const given = try readFlags(arena, args, .{});
     var dir = try Io.Dir.cwd().openDir(io, given.dir, .{});
     defer dir.close(io);
-    const settings = try config_file.load(arena, io, dir, given.config);
+    const config = try config_file.load(arena, io, dir, given.config);
+    const settings = config.mutateSettings(caller);
+
+    const since = settings.only_lines_changed_since_git_ref orelse "";
+    const percent_min = settings.caught_mutants_percent_min orelse 0;
+    if (percent_min > 100) std.process.fatal("caught_mutants_percent_min is {d}, over 100", .{percent_min});
 
     // The flags apply again on top of the file, so that they override it.
-    return readFlags(arena, args, .{
-        .jobs = settings.mutate.jobs,
-        .builds = settings.mutate.builds,
-        .memory = settings.mutate.memory,
-        .optimize = @tagName(settings.mutate.optimize),
-        .one_per_line = settings.mutate.one_per_line,
-        .test_step = settings.test_step,
-    });
+    var start: Options = .{
+        .root = config.project.root_source_file orelse "",
+        .test_step = config.project.test_step_name,
+        .excluded = config.project.excluded_paths,
+        .work = settings.work_directory_path,
+        .since = if (since.len > 0) since else null,
+        .caught_percent_min = percent_min,
+        .one_per_line = settings.one_mutant_per_line_max,
+        .jobs = settings.parallel_process_count orelse 0,
+        .builds = settings.parallel_build_count orelse 0,
+        .memory = settings.memory_megabytes_max orelse 0,
+        .optimize = @tagName(settings.build_optimize_mode),
+    };
+    // A `--src` flag replaces the paths of the file, and does not add to them.
+    if (given.sources.items.len == 0) try start.sources.appendSlice(arena, settings.source_paths_to_mutate);
+
+    return readFlags(arena, args, start);
 }
 
 /// Sets each option that is still empty.
@@ -328,9 +347,7 @@ fn mutate(context: *Context) !u8 {
     try runMutants(context, tests, jobs.items, singles, &results, &times);
 
     try remember(context, sources, tests, results);
-    try report(context, sources, tests, results, times);
-
-    return 0;
+    return @intFromBool(!try report(context, sources, tests, results, times));
 }
 
 fn deselect(context: *Context, sources: []const Source) !void {
@@ -529,7 +546,7 @@ fn readSources(context: *Context) ![]Source {
 
     for (context.options.sources.items) |source_path| {
         if (std.mem.endsWith(u8, source_path, ".zig")) {
-            try paths.append(arena, source_path);
+            if (!project_files.isExcluded(source_path, context.options.excluded)) try paths.append(arena, source_path);
             continue;
         }
         var dir = try tree.openDir(io, source_path, .{ .iterate = true });
@@ -538,7 +555,8 @@ fn readSources(context: *Context) ![]Source {
         defer walker.deinit();
         while (try walker.next(io)) |entry| {
             if (entry.kind != .file or !isMutable(entry.path)) continue;
-            try paths.append(arena, try std.fs.path.join(arena, &.{ source_path, entry.path }));
+            const path = try std.fs.path.join(arena, &.{ source_path, entry.path });
+            if (!project_files.isExcluded(path, context.options.excluded)) try paths.append(arena, path);
         }
     }
     std.mem.sort([]const u8, paths.items, {}, isBefore);
@@ -1408,7 +1426,7 @@ fn report(
     tests: []const Test,
     outcomes: std.AutoHashMapUnmanaged(u32, Outcome),
     times: Times,
-) !void {
+) !bool {
     const out = context.out;
     const totals = try writeResults(context, sources, tests, outcomes);
     var id_count: u32 = 0;
@@ -1451,11 +1469,28 @@ fn report(
         try out.writeByte('\n');
         try printSurvivors(context, sources, outcomes);
     }
+
+    const percent_min = context.options.caught_percent_min;
+    if (isScoreEnough(caught, survived, not_reached, percent_min)) return true;
+    try style.print(terminal, .failure, "error: the score is below {d}%\n", .{percent_min});
+
+    return false;
+}
+
+/// Tells if the tests catch at least `percent_min` % of the mutants that they
+/// reach. When they reach none of the mutants, only a limit of 0 passes.
+pub fn isScoreEnough(caught: u64, survived: u64, not_reached: u64, percent_min: u8) bool {
+    if (percent_min == 0) return true;
+    const reached = caught + survived;
+    if (reached == 0) return not_reached == 0;
+
+    return caught * 100 >= reached * percent_min;
 }
 
 test {
     _ = @import("tests/inputs_test.zig");
     _ = @import("tests/memory_test.zig");
+    _ = @import("tests/score_test.zig");
     _ = @import("tests/select_test.zig");
     _ = @import("tests/sites_test.zig");
 }

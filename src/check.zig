@@ -1,5 +1,5 @@
 //! `toolsx check`: it runs each check of the project, then says which ones failed.
-//! The `.check` section of `toolsx.zon` can give the list of checks.
+//! The `.tools.check` section of `toolsx.zon` can give the list of checks.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -14,6 +14,8 @@ pub const Check = config_file.Check;
 
 /// The checks without a list, in order.
 const all_checks = [_]Check{ .@"fmt-check", .lint, .@"test", .@"unrun-tests" };
+/// The names that a flag can give.
+const names_listed = "fmt-check, lint, test, unrun-tests and mutate";
 
 /// The flags of `toolsx check`.
 const CheckFlags = struct {
@@ -21,7 +23,8 @@ const CheckFlags = struct {
     step: ?[]const u8 = null,
     positional: struct { checks: []const []const u8 = &.{} },
 
-    pub const about = "Runs fmt-check, lint, test and unrun-tests, or only the checks given. " ++
+    pub const about = "Runs fmt-check, lint, test and unrun-tests, or the checks given, which " ++
+        "can include mutate. " ++
         "Arguments after `--` go to `zig build`.";
 };
 
@@ -34,14 +37,14 @@ pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
     const config = try config_file.load(arena, io, .cwd(), null);
     var runner: Runner = .{
         .context = context,
-        .step = parsed.step orelse config.test_step,
+        .step = parsed.step orelse config.project.test_step_name,
         .extra = split.build,
     };
 
     var failed: std.ArrayList([]const u8) = .empty;
     const given = parsed.positional.checks;
-    const listed = given.len == 0 and config.check.run.len > 0;
-    const checks = if (listed) config.check.run else try chooseChecks(arena, given);
+    const configured = config.tools.check.tools_to_run_in_order;
+    const checks = if (given.len == 0 and configured.len > 0) configured else try chooseChecks(arena, given);
     for (checks) |check| {
         try report(context, .heading, "== {s} ==", .{@tagName(check)});
         if (!try runner.passes(check)) try failed.append(arena, @tagName(check));
@@ -66,10 +69,23 @@ const Runner = struct {
     fn passes(runner: *Runner, check: Check) !bool {
         switch (check) {
             .@"fmt-check" => return try commands.fmtCheck(runner.context, &.{}) == 0,
-            .lint => return try commands.lint(runner.context, &.{}) == 0,
+            .lint => return try commands.lint(runner.context, &.{}, .check) == 0,
+            .mutate => return runner.passesMutate(),
             .@"test" => return (try runner.build()).passed,
             .@"unrun-tests" => return commands.reportUnrun(runner.context, try runner.build()),
         }
+    }
+
+    /// `mutate` needs tests that pass. It takes the modules from their build.
+    fn passesMutate(runner: *Runner) !bool {
+        const built = try runner.build();
+        if (!built.passed) {
+            try report(runner.context, .warning, "mutate does not run, because the tests fail", .{});
+
+            return false;
+        }
+
+        return try commands.mutate(runner.context, &.{}, built) == 0;
     }
 
     fn build(runner: *Runner) !zig_build.Result {
@@ -88,7 +104,7 @@ pub fn chooseChecks(arena: Allocator, names: []const []const u8) Allocator.Error
     const checks = try arena.alloc(Check, names.len);
     for (checks, names) |*check, name| {
         check.* = std.meta.stringToEnum(Check, name) orelse
-            std.process.fatal("unknown check {s}. The checks are fmt-check, lint, test and unrun-tests.", .{name});
+            std.process.fatal("unknown check {s}. The checks are {s}.", .{ name, names_listed });
     }
 
     return checks;

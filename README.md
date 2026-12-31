@@ -48,24 +48,43 @@ On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
 
 ## toolsx.zon
 
-One file holds the settings, with a section for each tool. A project needs it only
-to change a default. `toolsx init` makes it, with each setting.
+One file holds the settings. A project needs it only to change a default.
+`toolsx init` makes it, with each setting.
 
 ```zig
 .{
-    .test_step = "test",
-    .check = .{ .run = .{ .@"fmt-check", .lint, .@"test" } },
-    .lint = .{ .include = .{"src"} },
-    .mutate = .{ .jobs = 4 },
+    .project = .{ .test_step_name = "test" },
+    .tools = .{
+        .check = .{
+            .tools_to_run_in_order = .{ .@"fmt-check", .lint, .@"test", .mutate },
+            .settings_when_run_by_check = .{
+                .mutate = .{ .override = .{ .only_lines_changed_since_git_ref = "main" } },
+            },
+        },
+        .mutate = .{ .parallel_process_count = 8 },
+    },
 }
 ```
 
-| Setting      | What it does                                                  |
-| ------------ | ------------------------------------------------------------- |
-| `.test_step` | The `zig build` step that runs the tests                      |
-| `.check`     | `.run` lists the checks of `toolsx check`                     |
-| `.lint`      | The paths and [rules](src/lint/lint.md#config-file)           |
-| `.mutate`    | The [settings of a mutation run](src/mutate/mutate.md#config-file) |
+`.project` holds the facts that more than one tool reads:
+
+| Setting               | What it is                                    |
+| --------------------- | --------------------------------------------- |
+| `.root_source_file`   | The root file for `mutate` and `docs`          |
+| `.test_step_name`     | The `zig build` step that runs the tests      |
+| `.excluded_paths`     | Files and directories that no tool checks     |
+
+No tool checks `.zig-cache`, `zig-out`, `zig-pkg` or `vendor`. `.excluded_paths`
+adds to this list.
+
+`.tools` holds a section for each tool: `.check`, `.lint` (see the
+[rules](src/lint/lint.md#config-file)), `.mutate` (see the
+[mutation settings](src/mutate/mutate.md#config-file)) and `.docs`.
+
+In `check`, `lint` and `mutate` use their own section, which is
+`.same_as_standalone`. An `.override` replaces only the settings that it gives.
+`toolsx check` does not run `mutate` unless you list it. A surviving mutant fails
+`mutate` only with `.caught_mutants_percent_min`.
 
 A misspelled name is an error. To run some checks one time, give their names:
 `toolsx check lint test`.

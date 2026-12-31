@@ -13,6 +13,18 @@ const manifest_bytes_max = 1024 * 1024;
 /// not check them.
 pub const skipped_directories = [_][]const u8{ ".zig-cache", "zig-out", "zig-pkg", "vendor" };
 
+/// Tells if `path` is one of `excluded`, or is inside one.
+pub fn isExcluded(path: []const u8, excluded: []const []const u8) bool {
+    for (excluded) |entry| {
+        const relative = std.mem.cutPrefix(u8, entry, "./") orelse entry;
+        const prefix = std.mem.trimEnd(u8, relative, "/");
+        if (!std.mem.startsWith(u8, path, prefix)) continue;
+        if (path.len == prefix.len or path[prefix.len] == '/') return true;
+    }
+
+    return false;
+}
+
 /// The parts of `build.zig.zon` that the tools use.
 pub const Manifest = struct {
     /// The name of the package. Null when there is no manifest.

@@ -8,8 +8,11 @@
 - `toolsx`, one command line program for the tools that were in `stdx`: `check`,
   `fmt-check`, `lint`, `unrun-tests`, `mutate` and `docs`. A project needs no change
   to use them.
-- `toolsx.zon`, one config file with a section for each tool. It replaces
-  `lint.zon` and `mutate.zon`.
+- `toolsx.zon`, one config file with `.project` for shared facts and a section for
+  each tool in `.tools`. It replaces `lint.zon` and `mutate.zon`.
+- Settings that apply only when `check` runs `lint` or `mutate`, and `mutate` as an
+  optional check.
+- `.caught_mutants_percent_min`, which makes `mutate` fail below a score.
 - `toolsx init`, which makes `toolsx.zon`. It replaces `lint --init` and
   `mutate --init`.
 - `-C <dir>` and `--zig=<path>`.
