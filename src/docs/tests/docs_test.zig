@@ -18,6 +18,8 @@ test "route refuses all other paths" {
 test "route finds the files of the theme" {
     try testing.expect(docs.route("/theme.css").?.embedded != null);
     try testing.expect(docs.route("/fonts/mono-bold.woff2").?.embedded != null);
+    try testing.expect(docs.route("/phosphor.css").?.embedded != null);
+    try testing.expect(docs.route("/fonts/phosphor.woff2").?.embedded != null);
     try testing.expectEqual(null, docs.route("/fonts/OFL-mono.txt"));
 }
 

@@ -12,6 +12,10 @@
 - A clone of `toolsx` builds alone, because the build downloads `stdx` from GitHub.
 - Coloured output on a terminal. `NO_COLOR` turns it off, and `CLICOLOR_FORCE`
   keeps it in a pipe.
+- A new layout for the docs pages, with Phosphor icons: a top bar with search and
+  a theme list, an icon for each module, the kind and source line of each page,
+  copy buttons, an "On this page" list and cards on module overviews.
+- Nine more themes for the docs pages.
 
 ### Changed
 

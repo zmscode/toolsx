@@ -46,6 +46,7 @@ pub const Page = struct {
 
 /// The lines that add the theme to the page.
 const theme_tags =
+    \\<link rel="stylesheet" href="/phosphor.css">
     \\<link rel="stylesheet" href="/theme.css">
     \\<script src="/theme.js" defer></script>
     \\
@@ -53,16 +54,30 @@ const theme_tags =
 
 /// Each path that the server answers.
 const pages = [_]struct { []const u8, Page }{
-    .{ "/", .{ .name = "index.html", .content_type = "text/html" } },
-    .{ "/main.js", .{ .name = "main.js", .content_type = "application/javascript" } },
-    .{ "/main.wasm", .{ .name = "main.wasm", .content_type = "application/wasm" } },
-    .{ "/sources.tar", .{ .name = "sources.tar", .content_type = "application/x-tar" } },
+    .{
+        "/",
+        .{ .name = "index.html", .content_type = "text/html" },
+    },
+    .{
+        "/main.js",
+        .{ .name = "main.js", .content_type = "application/javascript" },
+    },
+    .{
+        "/main.wasm",
+        .{ .name = "main.wasm", .content_type = "application/wasm" },
+    },
+    .{
+        "/sources.tar",
+        .{ .name = "sources.tar", .content_type = "application/x-tar" },
+    },
     theme("/theme.css", "style.css", "text/css"),
     theme("/theme.js", "app.js", "application/javascript"),
     theme("/fonts/grotesk-regular.woff2", "fonts/grotesk-regular.woff2", "font/woff2"),
     theme("/fonts/grotesk-bold.woff2", "fonts/grotesk-bold.woff2", "font/woff2"),
     theme("/fonts/mono-regular.woff2", "fonts/mono-regular.woff2", "font/woff2"),
     theme("/fonts/mono-bold.woff2", "fonts/mono-bold.woff2", "font/woff2"),
+    theme("/phosphor.css", "phosphor.css", "text/css"),
+    theme("/fonts/phosphor.woff2", "fonts/phosphor.woff2", "font/woff2"),
 };
 
 /// One entry of `pages` for a file of the theme.

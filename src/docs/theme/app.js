@@ -30,10 +30,14 @@ function* tarFiles(bytes) {
 }
 
 // The public modules of the package: each `pub const x = @import` in its root file.
+// The names of the files of the sources, such as `stdx/math/math.zig`.
+const files = new Set();
+
 async function modules() {
 	const bytes = new Uint8Array(await (await fetch("/sources.tar")).arrayBuffer());
 	const found = [];
 	for (const file of tarFiles(bytes)) {
+		files.add(file.name);
 		const [package_, base, ...rest] = file.name.split("/");
 		if (package_ === "std" || rest.length > 0 || !base) continue;
 		for (const [, name] of file
@@ -121,6 +125,30 @@ function publicName(name) {
 	return name;
 }
 
+// An icon of Phosphor. The font and its classes come from phosphor.css.
+function icon(name, className = "") {
+	return el("i", { className: `ph ph-${name} ${className}`.trim(), ariaHidden: "true" });
+}
+
+// The icon of a module of stdx. A module of a different package gets a cube.
+const MODULE_ICONS = {
+	config: "gear",
+	debug: "warning-circle",
+	flags: "terminal",
+	fmt: "textbox",
+	log: "file-text",
+	math: "math-operations",
+	mem: "memory",
+	shell: "terminal-window",
+	simd: "cpu",
+	sort: "arrows-down-up",
+	testing: "flask",
+	time: "clock",
+	Uuid: "fingerprint",
+	zon: "brackets-curly",
+};
+const GROUP_ICONS = { Functions: "function", Types: "cube", Constants: "lock-simple" };
+
 function memberGroups(members, module) {
 	return GROUPS.flatMap(([title, categories]) => {
 		const items = members.filter((member) => categories.includes(member.found.category));
@@ -131,22 +159,29 @@ function memberGroups(members, module) {
 			link.title = summaryOf(member.found.index);
 			return el("li", {}, link);
 		});
-		const heading = el("summary", { textContent: `${title} (${items.length})` });
+		const label = `${title} · ${items.length}`;
+		const heading = el(
+			"summary",
+			{},
+			icon("caret-right", "caret"),
+			icon(GROUP_ICONS[title]),
+			label,
+		);
 		return [el("details", { className: "group" }, heading, el("ul", {}, ...rows))];
 	});
 }
 
-// One module: its name, what it is for, and its declarations when open.
+// One module: a row with its name, and its declarations when open.
 function moduleItem({ name, href }) {
 	const found = resolve(href.slice(1));
 	const link = el("a", { href, textContent: name });
-	const about = el("span", {
-		className: "about",
-		textContent: found ? summaryOf(found.index) : "",
-	});
-	const item = el("details", { className: "module" }, el("summary", {}, link, about));
-	// The summary text does the same as the name: it shows the page of the module.
-	about.addEventListener("click", (event) => {
+	link.title = found ? summaryOf(found.index) : "";
+	const caret = icon("caret-right", "caret");
+	const row = el("summary", {}, icon(MODULE_ICONS[name] ?? "cube", "kind"), link, caret);
+	const item = el("details", { className: "module" }, row);
+	// The arrow opens and closes the list. The rest of the row also shows the page.
+	row.addEventListener("click", (event) => {
+		if (event.target === caret || event.target === link) return;
 		event.preventDefault();
 		item.open = true;
 		link.click();
@@ -193,15 +228,6 @@ function foldSource() {
 	const reset = () => set(location.hash.startsWith("#src/"));
 	addEventListener("hashchange", reset);
 	reset();
-}
-
-// Zig's heading gives only the kind, such as "struct". Show the full name in its
-// place. The address has that name, except on the first page and in a source view.
-function nameHeading(heading) {
-	const address = location.hash.slice(1).split("?")[0];
-	if (!address || address.startsWith("src/")) return;
-	const name = publicName(address);
-	if (heading.textContent !== name) heading.textContent = name;
 }
 
 // Zig colours the signatures and the source view, but not the code in a doc
@@ -366,7 +392,45 @@ function markdown(text, module) {
 			blocks.push(el("p", {}, ...inline(words.join(" "), module)));
 		}
 	}
-	return blocks;
+	return cards(blocks);
+}
+
+// The icon of a card, by its title.
+const CARD_ICONS = {
+	Calculations: "math-operations",
+	Measurements: "list-magnifying-glass",
+	Graphics: "cube",
+};
+
+// A `###` heading and its list under "What is in it" become one card. The card
+// shows the names, and each name has the text of its line as a tooltip.
+function cards(blocks) {
+	const out = [];
+	let grid = null;
+	let inside = false;
+	for (let at = 0; at < blocks.length; at += 1) {
+		const block = blocks[at];
+		if (block.tagName === "H2") {
+			inside = block.textContent === "What is in it";
+			grid = null;
+		}
+		if (!inside || block.tagName !== "H3" || blocks[at + 1]?.tagName !== "UL") {
+			out.push(block);
+			continue;
+		}
+		if (!grid) out.push((grid = el("div", { className: "cards" })));
+		const names = [...blocks[at + 1].children].flatMap((item) =>
+			[...item.querySelectorAll("code")].map((code) => {
+				code.title = item.textContent;
+				return code;
+			}),
+		);
+		block.prepend(icon(CARD_ICONS[block.textContent] ?? "squares-four"));
+		const body = el("div", { className: "names" }, ...names);
+		grid.append(el("div", { className: "card" }, block, body));
+		at += 1;
+	}
+	return out;
 }
 
 // The path at the top has one part for each file, so the root file of a module
@@ -378,15 +442,6 @@ function shortenPath(list) {
 		item.hidden = name === previous;
 		previous = name;
 	}
-}
-
-// A link in the source code also opens a private function. Its signature has no
-// `pub`, so this gives its title a "private" label.
-function markPrivate(signature) {
-	const text = signature.textContent.trim();
-	const hidden = signature.classList.contains("hidden");
-	const isPrivate = !hidden && text !== "" && !text.startsWith("pub ");
-	document.getElementById("hdrName").classList.toggle("private", isPrivate);
 }
 
 // Zig puts a signature of many lines on one line, and keeps the comma after the
@@ -409,19 +464,49 @@ function tidySignature(element) {
 	}
 }
 
+// A list of the themes, which shows as one icon.
 function themePicker() {
-	const picker = el(
-		"select",
-		{ id: "themePicker", ariaLabel: "Theme" },
-		el("option", { value: "0x96f", textContent: "0x96f" }),
-		el("option", { value: "gruvbox", textContent: "Gruvbox Dark" }),
-	);
+	const themes = [
+		"0x96f",
+		"gruvbox",
+		"catppuccin-mocha",
+		"catppuccin-macchiato",
+		"catppuccin-frappe",
+		"dracula",
+		"tokyo-night",
+		"nord",
+		"everforest",
+		"monokai-pro",
+		"ayu-mirage",
+	];
+	const options = themes.map((name) => el("option", { value: name, textContent: name }));
+	const picker = el("select", { id: "themePicker", ariaLabel: "Theme" }, ...options);
 	picker.value = root.dataset.theme;
 	picker.addEventListener("change", () => {
 		root.dataset.theme = picker.value;
 		document.cookie = `theme=${picker.value}; path=/; max-age=31536000; SameSite=Lax`;
 	});
-	return picker;
+	return el("span", { className: "iconButton theme", title: "Theme" }, icon("palette"), picker);
+}
+
+// The bar at the top: the name of the package, the search field and the buttons.
+function topBar() {
+	const search = document.getElementById("search");
+	search.placeholder = "Search functions, types and modules";
+	const brand = el(
+		"a",
+		{ id: "brand", href: "#" },
+		icon("package"),
+		el("span", { className: "home", textContent: "docs" }),
+	);
+	const box = el(
+		"label",
+		{ id: "searchBox" },
+		icon("magnifying-glass"),
+		search,
+		el("kbd", { textContent: "S" }),
+	);
+	return el("header", { id: "topbar" }, brand, box, themePicker(), closeButton());
 }
 
 function gripBar() {
@@ -441,8 +526,14 @@ function gripBar() {
 // The Back and Forward of the browser, for a window that does not show them. A
 // button is off only where the browser can tell that there is no page.
 function arrows() {
-	const back = el("button", { textContent: "←", title: "Back", ariaLabel: "Back" });
-	const forward = el("button", { textContent: "→", title: "Forward", ariaLabel: "Forward" });
+	const back = el("button", { className: "iconButton", title: "Back", ariaLabel: "Back" });
+	const forward = el("button", {
+		className: "iconButton",
+		title: "Forward",
+		ariaLabel: "Forward",
+	});
+	back.append(icon("arrow-left"));
+	forward.append(icon("arrow-right"));
 	back.addEventListener("click", () => history.back());
 	forward.addEventListener("click", () => history.forward());
 	const update = () => {
@@ -459,11 +550,11 @@ function arrows() {
 // browser can refuse to close a tab that a script did not open, so the page then
 // says that the reader can close it.
 function closeButton() {
-	const button = el("button", {
-		id: "close",
-		textContent: "×",
-		title: "Stop the server and close",
-	});
+	const button = el(
+		"button",
+		{ id: "close", className: "iconButton", title: "Stop the server and close" },
+		icon("x"),
+	);
 	button.ariaLabel = button.title;
 	button.addEventListener("click", async () => {
 		const headers = { "x-stdx-docs": "quit" };
@@ -477,17 +568,182 @@ function closeButton() {
 	return button;
 }
 
+// The kind of a page, by the category number of Zig.
+function kindOf(page) {
+	if (overviews.has(page)) return ["module", "package"];
+	const category = resolve(page)?.category;
+	if (category === 3) return ["function", "function"];
+	const group = GROUPS.find(([, categories]) => categories.includes(category));
+	if (!group) return ["namespace", "package"];
+	return group[0] === "Types" ? ["type", "cube"] : ["constant", "lock-simple"];
+}
+
+// The file and line of the declaration, such as `math.zig:870`.
+function sourcePlace() {
+	// The path at the top has the names of the files, also for a re-export.
+	const link = document.getElementById("listNav").lastElementChild?.querySelector("a");
+	const parts = (link?.getAttribute("href") ?? "").slice(1).split(".");
+	// Zig keeps the numbers of the last page that had its source.
+	const hidden = document.getElementById("sectSource").classList.contains("hidden");
+	const numbers = document.getElementById("sourceLineNumbers").textContent;
+	const line = hidden ? null : numbers.match(/\d+/)?.[0];
+	for (let end = parts.length; end > 1; end -= 1) {
+		if (!files.has(`${parts.slice(0, end).join("/")}.zig`)) continue;
+		return `${parts[end - 1]}.zig${line ? `:${line}` : ""}`;
+	}
+	return "source";
+}
+
+function setText(node, text) {
+	if (node.textContent !== text) node.textContent = text;
+}
+
+// The name, the kind and the source link of the page. Zig writes the heading
+// again after each change of page.
+function layoutHeading(page) {
+	const heading = document.getElementById("hdrName");
+	const [name, source, chip] = heading.children;
+	const [kind, kindIcon] = kindOf(page);
+	// A declaration of a module shows its short name, and the path shows the rest.
+	const short = kind === "module" ? page : page.split(".").slice(2).join(".") || page;
+	setText(name, short);
+	setText(source, sourcePlace());
+	const signature = document.getElementById("fnProto");
+	const text = signature.textContent.trim();
+	const hidden = signature.classList.contains("hidden");
+	const isPrivate = !hidden && text !== "" && !/^(pub|Copy)\b/.test(text);
+	const label = isPrivate ? `private ${kind}` : kind;
+	if (chip.dataset.label === label) return;
+	chip.dataset.label = label;
+	chip.replaceChildren(icon(isPrivate ? "lock-simple" : kindIcon), label);
+}
+
+// The first paragraph of a doc comment goes above the signature.
+function layoutSummary(docs) {
+	const summary = document.getElementById("summary");
+	const overview = document.querySelector("section").classList.contains("has-overview");
+	// An overview starts with the same sentence.
+	if (!overview && docs.querySelector(":scope > .taken")) return;
+	const first = docs.firstElementChild;
+	const usable = !overview && !docs.classList.contains("hidden") && first?.tagName === "P";
+	if (!usable) {
+		if (summary.childElementCount) summary.replaceChildren();
+		return;
+	}
+	summary.replaceChildren(first);
+	docs.prepend(el("span", { className: "taken", hidden: true }));
+}
+
+// The button that copies a block of code.
+function copyButton(block) {
+	const button = el("button", { className: "copy iconButton", title: "Copy" }, icon("copy"));
+	button.ariaLabel = "Copy";
+	button.addEventListener("click", async () => {
+		await navigator.clipboard.writeText(block.querySelector("code").textContent);
+		button.replaceChildren(icon("check"));
+		setTimeout(() => button.replaceChildren(icon("copy")), 1500);
+	});
+	return button;
+}
+
+const HEADING_ICONS = {
+	Parameters: "textbox",
+	Example: "code",
+	"Example Usage": "code",
+	Errors: "warning-circle",
+	"When to use it": "question",
+	"What is in it": "book-open",
+	Design: "cpu",
+	Limits: "shield-check",
+	"Source Code": "file-code",
+};
+
+// The list at the right side. It has one entry for each part that shows.
+function layoutContents() {
+	const parts = [];
+	const signature = document.getElementById("fnProto");
+	if (signature.offsetParent) parts.push(["Signature", "code", signature]);
+	if (document.querySelector("section").classList.contains("has-overview")) {
+		parts.push(["Overview", "list", document.getElementById("hdrName")]);
+	}
+	const headings = [...document.querySelectorAll("section h2")]
+		.filter((heading) => heading.offsetParent)
+		.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+	for (const heading of headings) {
+		const text = heading.textContent.trim();
+		const label = text === "Source Code" ? "Source" : text;
+		parts.push([label, HEADING_ICONS[text] ?? "list", heading]);
+	}
+	const contents = document.getElementById("contents");
+	contents.targets = parts.map(([, , target]) => target);
+	const key = parts.map(([label]) => label).join("|");
+	if (contents.dataset.key !== key) {
+		contents.dataset.key = key;
+		const entries = parts.map(([label, name], index) => {
+			const entry = el("button", {}, icon(name), label);
+			entry.addEventListener("click", () =>
+				contents.targets[index].scrollIntoView({ behavior: "smooth", block: "start" }),
+			);
+			return entry;
+		});
+		const title = el("div", {}, icon("list"), "On this page");
+		contents.replaceChildren(...(parts.length > 1 ? [title, ...entries] : []));
+	}
+	markContents();
+}
+
+// Marks the entry of the part that is at the top of the window.
+function markContents() {
+	const contents = document.getElementById("contents");
+	const passed = (contents.targets ?? []).filter((t) => t.getBoundingClientRect().top < 120);
+	const current = Math.max(0, passed.length - 1);
+	[...contents.querySelectorAll("button")].forEach((entry, index) =>
+		entry.classList.toggle("here", index === current),
+	);
+}
+
+// Arranges the parts of the page that Zig wrote. It runs after each change, so
+// each step does nothing when the page is correct already.
+function layout() {
+	const address = location.hash.slice(1).split("?")[0];
+	const isDeclaration = address && !address.startsWith("src/");
+	const docs = document.getElementById("tldDocs");
+	layoutSummary(docs);
+	if (isDeclaration && resolve(publicName(address))) {
+		layoutHeading(publicName(address));
+	}
+	const isFunction = !document.getElementById("fnProto").classList.contains("hidden");
+	const code = docs.querySelector(":scope > pre");
+	if (isFunction && code && !docs.querySelector(":scope > h2.example")) {
+		code.before(el("h2", { className: "example", textContent: "Example" }));
+	}
+	for (const heading of document.querySelectorAll("section h2")) {
+		const name = HEADING_ICONS[heading.textContent.trim()];
+		if (name && !heading.querySelector(":scope > .ph")) heading.prepend(icon(name));
+	}
+	for (const block of document.querySelectorAll("#fnProto pre, #tldDocs pre, #overview pre")) {
+		if (!block.querySelector(":scope > .copy")) block.append(copyButton(block));
+	}
+	layoutContents();
+}
+
+let pending = false;
+function scheduleLayout() {
+	if (pending) return;
+	pending = true;
+	setTimeout(() => {
+		pending = false;
+		layout();
+	});
+}
+
 root.dataset.theme = savedTheme();
-document.body.append(closeButton());
 const list = el("ul", {});
-const sidebar = el(
-	"div",
-	{ id: "sidebar" },
-	el("header", {}, el("a", { className: "home", href: "#", textContent: "docs" }), themePicker()),
-	document.getElementById("search"),
-	el("details", { open: true }, el("summary", { textContent: "Modules" }), list),
-);
-document.body.prepend(sidebar, gripBar());
+const sidebar = el("div", { id: "sidebar" }, list);
+document.body.prepend(topBar(), sidebar, gripBar());
+document.body.append(el("aside", { id: "contents" }));
+document.getElementById("hdrName").append(el("span", { className: "chip" }));
+document.getElementById("hdrName").after(el("div", { id: "summary" }));
 document.getElementById("navWrap").prepend(arrows());
 new MutationObserver(highlightDocs).observe(document.querySelector("section"), {
 	childList: true,
@@ -501,12 +757,9 @@ new MutationObserver(() => moveErrors(causes)).observe(document.querySelector("s
 });
 document.getElementById("tldDocs").before(el("div", { id: "overview" }));
 addEventListener("hashchange", showOverview);
-const heading = document.querySelector("#hdrName > span");
-// Zig writes the heading again after each change of page.
 const signature = document.getElementById("fnProto");
 new MutationObserver(() => {
 	tidySignature(signature);
-	markPrivate(signature);
 }).observe(signature, {
 	childList: true,
 	subtree: true,
@@ -520,11 +773,14 @@ new MutationObserver(() => shortenPath(path)).observe(path, {
 	attributes: true,
 	attributeFilter: ["href"],
 });
-new MutationObserver(() => nameHeading(heading)).observe(heading, {
+new MutationObserver(scheduleLayout).observe(document.querySelector("section"), {
 	childList: true,
 	characterData: true,
 	subtree: true,
+	attributes: true,
+	attributeFilter: ["class"],
 });
+addEventListener("scroll", markContents, { passive: true });
 addEventListener("hashchange", () => markActive(list));
 foldSource();
 
@@ -538,9 +794,9 @@ Promise.all([modules(), shown]).then(([found]) => {
 	list.append(...found.map(moduleItem));
 	// The title has the name of the package, such as `stdx.docs`.
 	const name = found[0]?.href.slice(1).split(".")[0];
-	if (name) document.querySelector("#sidebar .home").textContent = `${name}.docs`;
+	if (name) document.querySelector("#brand .home").textContent = `${name}.docs`;
 	markActive(list);
 	showOverview();
-	nameHeading(document.querySelector("#hdrName > span"));
+	scheduleLayout();
 	shortenPath(document.getElementById("listNav"));
 });
