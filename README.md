@@ -39,11 +39,11 @@ On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
 
 ## The project
 
+- `toolsx` runs only in a directory with a `build.zig` and a `build.zig.zon`.
 - `test` and `unrun-tests` need a `build.zig` with a `test` step. For a step with a
   different name, add `--step=<name>`.
 - Arguments after `--` go to `zig build`: `toolsx check -- -Dfoo=bar`.
-- The tools check the `.paths` of `build.zig.zon`. Without that file, they check the
-  directory.
+- The tools check the `.paths` of `build.zig.zon`, not each file in the directory.
 - The work files are in `.zig-cache/` of the project.
 
 ## toolsx.zon
@@ -87,7 +87,7 @@ In `check`, `lint` and `mutate` use their own section, which is
 `mutate` only with `.caught_mutants_percent_min`.
 
 A misspelled name is an error. To run some checks one time, give their names:
-`toolsx check lint test`.
+`toolsx check lint test`. A check that is listed twice runs once.
 
 ## Work on toolsx
 

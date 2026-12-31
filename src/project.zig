@@ -13,6 +13,19 @@ const manifest_bytes_max = 1024 * 1024;
 /// not check them.
 pub const skipped_directories = [_][]const u8{ ".zig-cache", "zig-out", "zig-pkg", "vendor" };
 
+/// The files that make a directory a project that `toolsx` works on.
+const project_files = [_][]const u8{ "build.zig", "build.zig.zon" };
+
+/// The first of `build.zig` and `build.zig.zon` that `directory` does not have.
+/// Null when it has both.
+pub fn missingFile(io: Io, directory: Io.Dir) ?[]const u8 {
+    for (project_files) |name| {
+        directory.access(io, name, .{}) catch return name;
+    }
+
+    return null;
+}
+
 /// Tells if `path` is one of `excluded`, or is inside one.
 pub fn isExcluded(path: []const u8, excluded: []const []const u8) bool {
     for (excluded) |entry| {

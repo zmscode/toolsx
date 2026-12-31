@@ -61,15 +61,29 @@ pub fn main(init: std.process.Init) !u8 {
     const context: commands.Context = .{ .init = init, .zig = zig, .color = color };
     const rest = args[index + 1 ..];
 
-    switch (chosen) {
-        .check => return check.run(context, rest),
-        .@"fmt-check" => return commands.fmtCheck(context, rest),
-        .lint => return commands.lint(context, rest, .standalone),
-        .@"unrun-tests" => return commands.unrunTests(context, rest),
-        .mutate => return commands.mutate(context, rest, null),
-        .docs => return commands.docs(context, rest),
-        .init => return commands.initConfig(context, rest),
-        .help => try style.writeUsage(io, .stdout(), color.out, usage),
+    return run(context, chosen, rest) catch |err| {
+        // The command wrote the message.
+        if (err == error.Reported) return 1;
+
+        return err;
+    };
+}
+
+/// Runs a command with its arguments. Returns the exit code.
+fn run(context: commands.Context, command: Command, args: []const [:0]const u8) !u8 {
+    // `mutate` checks the directory of its `--dir` flag itself.
+    const asks_help = commands.hasHelp(commands.splitAtDashes(args).own);
+    if (command != .help and command != .mutate and !asks_help) try commands.requireProject(context.init.io);
+
+    switch (command) {
+        .check => return check.run(context, args),
+        .@"fmt-check" => return commands.fmtCheck(context, args),
+        .lint => return commands.lint(context, args, .standalone),
+        .@"unrun-tests" => return commands.unrunTests(context, args),
+        .mutate => return commands.mutate(context, args, .standalone, null),
+        .docs => return commands.docs(context, args),
+        .init => return commands.initConfig(context, args),
+        .help => try style.writeUsage(context.init.io, .stdout(), context.color.out, usage),
     }
 
     return 0;

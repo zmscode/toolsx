@@ -65,7 +65,16 @@ pub fn parseFlags(
     };
 }
 
-fn hasHelp(args: []const [:0]const u8) bool {
+/// Stops a command when the current directory is not a project.
+pub fn requireProject(io: Io) error{Reported}!void {
+    const name = project.missingFile(io, .cwd()) orelse return;
+    std.log.err("there is no {s} here. Run toolsx in a project with build.zig and build.zig.zon.", .{name});
+
+    return error.Reported;
+}
+
+/// Tells if the arguments ask for the help text.
+pub fn hasHelp(args: []const [:0]const u8) bool {
     for (args) |arg| {
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return true;
     }
@@ -150,6 +159,12 @@ pub fn lint(context: Context, args: []const [:0]const u8, caller: config_file.Ca
     const settings = try config_file.load(arena, io, .cwd(), config);
 
     const excluded = settings.project.excluded_paths;
+    // Without this, a path that the user gives passes with no file checked.
+    for (given.items) |path| {
+        if (!project.isExcluded(path, excluded)) continue;
+        const text = try std.fmt.allocPrint(arena, " {s} is in excluded_paths, so it is not checked\n", .{path});
+        try style.writeLabel(io, .stderr(), context.color.err, .warning, "warning:", text);
+    }
 
     return lint_tool.run(context.init, settings.lintSettings(caller), excluded, argv.items, context.color.out);
 }
@@ -208,8 +223,6 @@ pub fn unrunTests(context: Context, args: []const [:0]const u8) !u8 {
 pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8) !zig_build.Result {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
-    if (!hasBuildFile(io)) std.process.fatal("there is no build.zig here, so there are no test programs", .{});
-
     const line = try std.fmt.allocPrint(arena, "toolsx: zig build {s}", .{step});
     try style.writeLabel(io, .stderr(), context.color.err, .note, line, "\n");
 
@@ -219,12 +232,6 @@ pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8)
     try args.appendSlice(arena, extra);
 
     return zig_build.run(arena, context.init.gpa, io, context.zig, step, args.items);
-}
-
-fn hasBuildFile(io: Io) bool {
-    Io.Dir.cwd().access(io, "build.zig", .{}) catch return false;
-
-    return true;
 }
 
 /// Writes the tests that never run in the programs of `built`. Returns true when
@@ -254,8 +261,10 @@ pub fn mutate(
     context: Context,
     /// The flags.
     args: []const [:0]const u8,
-    /// The `zig build` run of `check`. Null when `mutate` runs alone.
-    built_by_check: ?zig_build.Result,
+    /// Whether a person or `check` runs it.
+    caller: config_file.Caller,
+    /// A `zig build` run that the caller has. Null when there is none.
+    built: ?zig_build.Result,
 ) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
@@ -266,22 +275,25 @@ pub fn mutate(
     }
 
     const argv = try std.mem.concat(arena, [:0]const u8, &.{ &.{"toolsx mutate"}, args });
-    const caller: config_file.Caller = if (built_by_check == null) .standalone else .check;
     var options = try mutate_tool.parseOptions(arena, io, argv, caller);
     // The paths of the flags are relative to the project.
     if (!std.mem.eql(u8, options.dir, ".")) {
         try std.process.setCurrentPath(io, options.dir);
         options.dir = ".";
     }
+    try requireProject(io);
 
     const manifest = try project.readManifest(arena, io);
     if (options.root.len == 0) {
-        options.root = try project.defaultRoot(arena, io, manifest) orelse
-            std.process.fatal("give the root file, such as src/root.zig", .{});
+        options.root = try project.defaultRoot(arena, io, manifest) orelse {
+            std.log.err("give the root file, such as src/root.zig", .{});
+
+            return error.Reported;
+        };
     }
     if (options.package_paths.items.len == 0) try options.package_paths.appendSlice(arena, try sourceEntries(context));
     if (std.mem.eql(u8, options.zig, "zig")) options.zig = context.zig;
-    if (options.modules.items.len == 0 and !options.list) try addBuildModules(context, &options, built_by_check);
+    if (options.modules.items.len == 0 and !options.list) try addBuildModules(context, &options, built);
 
     return mutate_tool.run(context.init, options, context.color.out);
 }
@@ -293,10 +305,11 @@ fn addBuildModules(context: Context, options: *mutate_tool.Options, built: ?zig_
     const found = try findModules(context, options.root, options.test_step, built) orelse return;
     for (found[0].imports) |import| {
         const module = findModule(found, import) orelse continue;
-        if (module.imports.len > 0) std.process.fatal(
-            "mutate cannot use the module {s}, because it imports a module",
-            .{module.name},
-        );
+        if (module.imports.len > 0) {
+            std.log.err("mutate cannot use the module {s}, because it imports a module", .{module.name});
+
+            return error.Reported;
+        }
         const path = module.path orelse continue;
         try options.modules.append(arena, .{ .name = module.name, .path = path });
     }
@@ -311,9 +324,6 @@ fn findModules(
     built: ?zig_build.Result,
 ) !?[]const zig_build.Module {
     const arena = context.init.arena.allocator();
-    const io = context.init.io;
-    if (!hasBuildFile(io)) return null;
-
     const command = try findCommand(context, root, step, built) orelse return null;
 
     return try zig_build.modules(arena, command.argv);
@@ -405,7 +415,7 @@ fn buildPages(context: Context, root: []const u8, name: []const u8, parsed: Docs
 
     const alone = try compile(context, argv.items, null);
     if (alone.len == 0) return true;
-    if (parsed.module.len > 0 or !hasBuildFile(io)) return fail(io, alone);
+    if (parsed.module.len > 0) return fail(io, alone);
     const command = try findCommand(context, root, try chooseStep(context, parsed.step), null) orelse return fail(io, alone);
     const copy = try zig_build.docsArgs(arena, command.argv, name, docs_directory);
     const errors = try compile(context, copy, command.cwd);

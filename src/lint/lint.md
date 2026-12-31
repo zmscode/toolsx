@@ -53,7 +53,7 @@ The tool leaves out the `excluded_paths` of `.project`.
 | --------- | ------------------------------------------------------------------------------ |
 | `.allow`  | Not checked. A rule that is left out is `.allow`                               |
 | `.warn`   | Printed                                                                        |
-| `.reject` | Printed, and the build fails                                                   |
+| `.reject` | Printed, and the check fails                                                   |
 | `.log`    | Written to `log_file_path` (`zig-out/lint.log`), as a ZON list if it ends in `.zon` |
 
 ## An exception

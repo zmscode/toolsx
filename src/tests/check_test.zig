@@ -19,3 +19,12 @@ test "chooseChecks keeps the order of the names" {
 
     try testing.expectEqualSlices(check.Check, &.{ .@"test", .lint }, checks);
 }
+
+test "withoutRepeats keeps the first of each check, in order" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    const checks = try check.withoutRepeats(arena.allocator(), &.{ .@"test", .lint, .@"test", .lint });
+
+    try testing.expectEqualSlices(check.Check, &.{ .@"test", .lint }, checks);
+}

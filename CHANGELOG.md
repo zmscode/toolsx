@@ -13,6 +13,8 @@
 - Settings that apply only when `check` runs `lint` or `mutate`, and `mutate` as an
   optional check.
 - `.caught_mutants_percent_min`, which makes `mutate` fail below a score.
+- A command stops with a message in a directory without `build.zig` and
+  `build.zig.zon`.
 - `toolsx init`, which makes `toolsx.zon`. It replaces `lint --init` and
   `mutate --init`.
 - `-C <dir>` and `--zig=<path>`.

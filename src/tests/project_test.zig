@@ -44,3 +44,15 @@ test "isExcluded matches a path and what is inside it" {
     try std.testing.expect(project.isExcluded("vendor", excluded));
     try std.testing.expect(!project.isExcluded("vendored.zig", excluded));
 }
+
+test "missingFile asks for build.zig and build.zig.zon" {
+    var tmp_dir = std.testing.tmpDir(.{});
+    defer tmp_dir.cleanup();
+    const dir = tmp_dir.dir;
+
+    try std.testing.expectEqualStrings("build.zig", project.missingFile(std.testing.io, dir).?);
+    try dir.writeFile(std.testing.io, .{ .sub_path = "build.zig", .data = "" });
+    try std.testing.expectEqualStrings("build.zig.zon", project.missingFile(std.testing.io, dir).?);
+    try dir.writeFile(std.testing.io, .{ .sub_path = "build.zig.zon", .data = "" });
+    try std.testing.expectEqual(null, project.missingFile(std.testing.io, dir));
+}

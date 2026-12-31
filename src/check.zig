@@ -44,10 +44,16 @@ pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
     var failed: std.ArrayList([]const u8) = .empty;
     const given = parsed.positional.checks;
     const configured = config.tools.check.tools_to_run_in_order;
-    const checks = if (given.len == 0 and configured.len > 0) configured else try chooseChecks(arena, given);
+    const listed = if (given.len == 0 and configured.len > 0) configured else try chooseChecks(arena, given);
+    const checks = try withoutRepeats(arena, listed);
     for (checks) |check| {
         try report(context, .heading, "== {s} ==", .{@tagName(check)});
-        if (!try runner.passes(check)) try failed.append(arena, @tagName(check));
+        // A check that stops must not hide the result of the other checks.
+        const passed = runner.passes(check) catch |err| stopped: {
+            if (err != error.Reported) try report(context, .failure, "{s} stopped: {t}", .{ @tagName(check), err });
+            break :stopped false;
+        };
+        if (!passed) try failed.append(arena, @tagName(check));
     }
     if (failed.items.len == 0) {
         try report(context, .success, "check: {d} of {d} passed", .{ checks.len, checks.len });
@@ -85,7 +91,7 @@ const Runner = struct {
             return false;
         }
 
-        return try commands.mutate(runner.context, &.{}, built) == 0;
+        return try commands.mutate(runner.context, &.{}, .check, built) == 0;
     }
 
     fn build(runner: *Runner) !zig_build.Result {
@@ -96,6 +102,19 @@ const Runner = struct {
         return built;
     }
 };
+
+/// `checks` in the same order, with only the first of each check.
+pub fn withoutRepeats(arena: Allocator, checks: []const Check) Allocator.Error![]const Check {
+    var found: std.ArrayList(Check) = .empty;
+    var seen: std.EnumSet(Check) = .empty;
+    for (checks) |check| {
+        if (seen.contains(check)) continue;
+        seen.insert(check);
+        try found.append(arena, check);
+    }
+
+    return found.items;
+}
 
 /// The checks of `names`, or all of them for no names.
 pub fn chooseChecks(arena: Allocator, names: []const []const u8) Allocator.Error![]const Check {

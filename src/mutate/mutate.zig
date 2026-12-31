@@ -441,8 +441,11 @@ fn buildPath(context: *const Context, path: []const u8) ![]const u8 {
     var tree = try cwd.openDir(io, context.tree_dir, .{});
     defer tree.close(io);
 
-    const real = project.realPathFileAlloc(io, path, context.arena) catch
-        std.process.fatal("the file {s} does not exist", .{path});
+    const real = project.realPathFileAlloc(io, path, context.arena) catch {
+        std.log.err("the file {s} does not exist", .{path});
+
+        return error.Reported;
+    };
     const root = try cwd.realPathFileAlloc(io, context.options.dir, context.arena);
     if (!std.mem.startsWith(u8, real, root) or real.len <= root.len) return real;
 
@@ -462,10 +465,12 @@ fn claimWorkDir(context: *const Context) !void {
 
     if (!hasMarker(io, dir)) {
         var entries = dir.iterate();
-        if (try entries.next(io) != null) std.process.fatal(
-            "the work directory {s} has files that this tool did not make. Give an empty directory.",
-            .{context.work_dir},
-        );
+        if (try entries.next(io) != null) {
+            const message = "the work directory {s} has files that this tool did not make. Give an empty directory.";
+            std.log.err(message, .{context.work_dir});
+
+            return error.Reported;
+        }
     }
     try dir.writeFile(io, .{
         .sub_path = marker_name,
@@ -583,7 +588,9 @@ fn generateAll(context: *Context, sources: []Source, skipped: *const sites.Ids) 
     for (sources) |*source| {
         source.first_id = next_id;
         source.generated = sites.generate(context.arena, source.text, next_id, skipped) catch |err| {
-            std.process.fatal("{s}: {t}", .{ source.path, err });
+            std.log.err("{s}: {t}", .{ source.path, err });
+
+            return error.Reported;
         };
         next_id += source.generated.id_count;
         try tree.writeFile(context.io, .{ .sub_path = source.path, .data = source.generated.source });
@@ -707,9 +714,10 @@ fn build(context: *Context, sources: []Source, skipped: *sites.Ids, rounds: *u32
         const started = Stopwatch.start(context.io);
         const result = try compile(context, context.tree_dir, argv, try workFile(context, name), limits);
         if (result.stopped) {
-            std.process.fatal("the compiler used more than {d} MB and was stopped. Set a higher --memory.", .{
-                context.memory_max >> 20,
-            });
+            const message = "the compiler used more than {d} MB and was stopped. Set a higher --memory.";
+            std.log.err(message, .{context.memory_max >> 20});
+
+            return error.Reported;
         }
         var watch = started;
         context.build_ms = watch.lap();
@@ -720,12 +728,16 @@ fn build(context: *Context, sources: []Source, skipped: *sites.Ids, rounds: *u32
         const before = skipped.count();
         try skipFailed(context, sources, errors, skipped);
         if (skipped.count() == before) {
-            std.process.fatal("the build fails, and no mutant is the cause:\n{s}", .{errors});
+            std.log.err("the build fails, and no mutant is the cause:\n{s}", .{errors});
+
+            return error.Reported;
         }
         _ = try generateAll(context, sources, skipped);
     }
 
-    std.process.fatal("the build still fails after {d} repairs", .{repair_rounds_max});
+    std.log.err("the build still fails after {d} repairs", .{repair_rounds_max});
+
+    return error.Reported;
 }
 
 const Location = struct { source: usize, line: u32 };

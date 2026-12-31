@@ -23,7 +23,9 @@ fn git(arena: Allocator, io: Io, dir: []const u8, args: []const []const u8) ![]c
         .stdout_limit = .limited(output_bytes_max),
     });
     if (result.term != .exited or result.term.exited != 0) {
-        std.process.fatal("git failed: {s}", .{std.mem.sliceTo(result.stderr, '\n')});
+        std.log.err("git failed: {s}", .{std.mem.sliceTo(result.stderr, '\n')});
+
+        return error.Reported;
     }
 
     return result.stdout;
