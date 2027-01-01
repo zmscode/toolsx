@@ -400,14 +400,20 @@ fn writeSummary(report: Report) WriteError!void {
         if (node.source) |source| try files.put(report.arena, source.file, {});
     }
     const groups = try groupsOf(report);
+    var may_count: usize = 0;
+    for (report.program.edges) |edge| may_count += @intFromBool(edge.kind == .may_call);
 
     try report.terminal.writer.print(
         \\functions: {d} in {d} files
         \\calls and references: {d}
+        \\calls that a value may make: {d}
         \\calls through a value, with no known target: {d}
         \\recursive groups: {d}
         \\
-    , .{ function_count, files.count(), report.program.edges.len, indirect_count, groups.shown.len });
+    , .{
+        function_count, files.count(),  report.program.edges.len - may_count,
+        may_count,      indirect_count, groups.shown.len,
+    });
     if (groups.allowed_count > 0) {
         try report.terminal.writer.print("allowed recursive groups: {d}\n", .{groups.allowed_count});
     }

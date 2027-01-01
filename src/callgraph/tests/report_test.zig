@@ -77,6 +77,7 @@ test "cycles and summary count the recursive function" {
     try expectReport(
         \\functions: 3 in 1 files
         \\calls and references: 3
+        \\calls that a value may make: 0
         \\calls through a value, with no known target: 0
         \\recursive groups: 1
         \\
@@ -154,4 +155,25 @@ test "an unknown name gives the near names" {
         \\  main  src/a.zig:1
         \\
     , 1, .{ .callees = "mainn" });
+}
+
+test "callers show a call through a value, and say which calls have no target" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var caller = function("root/a", 1);
+    caller.indirect_call_count = 2;
+    const possible: air.Program = .{
+        .nodes = &.{ caller, function("root/b", 5) },
+        .edges = &.{edge(0, 1, .may_call)},
+    };
+    var output: std.Io.Writer.Allocating = .init(arena.allocator());
+    const terminal: std.Io.Terminal = .{ .writer = &output.writer, .mode = .no_color };
+    _ = try report.write(arena.allocator(), terminal, possible, .{ .callers = "b" }, .{});
+
+    try testing.expectEqualStrings(
+        \\b  src/a.zig:5
+        \\  a  src/a.zig:1  may call
+        \\note: calls through a value with no known target: 2. The answer can be incomplete.
+        \\
+    , output.written());
 }

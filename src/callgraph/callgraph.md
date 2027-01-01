@@ -79,9 +79,24 @@ code is 1. A `build.zig` that refuses to run stops the tool.
 - A chain through `std` is one edge, so a callback that `std` calls is there.
 - A **call** is a direct call. **inline** is an `inline` function. **reference**
   means that the address of a function is used, but it is not called there.
-- A call through a pointer or a vtable has no known target. The summary counts
-  these calls.
+- **may call** is a call through a pointer or a vtable. Its targets are the
+  functions of the same type whose address is used in the same program. Error
+  sets do not count in that type. A call with no such function has no known
+  target, and the summary counts it.
 - The graph is of a Debug build for the target of the computer.
+
+## Calls through a value
+
+The type alone selects the targets, so `may call` lists more functions than a run
+can reach. Two cases give many:
+
+- A writer, allocator or other vtable type: each call through it may call each
+  implementation.
+- `Io.async` and `Io.concurrent`: all tasks start through one type.
+
+`--callers`, `--callees` and `--path` show these edges with "may call". `--path`
+takes certain calls first. `--cycles` does not count them. The summary counts
+them apart.
 
 ## Unused functions
 
@@ -107,8 +122,8 @@ build steps that failed.
 A `kind` of `value` is a constant with functions in it, such as a table. Thus
 `functions` can be longer than the count in the summary.
 
-In DOT, a `value` is an ellipse, an `inline` edge is dashed and a `reference` edge is dotted. `--unused`
-has no DOT form. To make a picture with Graphviz:
+In DOT, a `value` is an ellipse, an `inline` edge is dashed, a `reference` edge is
+dotted and a `may_call` edge has an empty arrowhead. `--unused` has no DOT form. To make a picture with Graphviz:
 
 ```bash
 dot -Tsvg calls.dot -o calls.svg

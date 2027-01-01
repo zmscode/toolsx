@@ -4,15 +4,34 @@ Patch for Zig 0.17.1, for `toolsx callgraph`. It changes what --verbose-air writ
 - Each function has a line "# Source: <module>:<file>:<line>" (line from 0).
 - Each container-level value has a "# Begin Value:" block.
 - Large and deep values are not shortened.
+- Each function has a line "# Type: <type>", and each call through a value has
+  the type of the function after its target.
 
 The output also has a buffer, without which most of the time of a compile is
 system calls.
 
 See docs/callgraph-plan.md. Apply in the Zig source: patch -p1 < zig.patch
 
+diff -ru a/src/Air/print.zig b/src/Air/print.zig
+--- a/src/Air/print.zig	2027-01-01 19:37:30
++++ b/src/Air/print.zig	2027-01-01 19:37:30
+@@ -735,6 +735,13 @@
+         const call = w.air.unwrapCall(inst);
+         const args = call.args;
+         try w.writeOperand(s, inst, 0, call.callee);
++        // A call through a value, so say the type of the function.
++        if (call.callee.toIndex() != null) {
++            const callee = w.air.typeOf(call.callee, &w.zcu.intern_pool);
++            const is_pointer = callee.zigTypeTag(w.zcu) == .pointer;
++            try s.writeAll(": ");
++            try w.writeType(s, if (is_pointer) callee.childType(w.zcu) else callee);
++        }
+         try s.writeAll(", [");
+         for (args, 0..) |arg, i| {
+             if (i != 0) try s.writeAll(", ");
 diff -ru a/src/Value.zig b/src/Value.zig
---- a/src/Value.zig	2027-01-01 15:52:14
-+++ b/src/Value.zig	2027-01-01 15:52:14
+--- a/src/Value.zig	2027-01-01 19:37:30
++++ b/src/Value.zig	2027-01-01 19:37:30
 @@ -39,7 +39,7 @@
          .val = val,
          .zcu = zcu,
@@ -32,8 +51,8 @@ diff -ru a/src/Value.zig b/src/Value.zig
  }
  
 diff -ru a/src/Zcu/PerThread.zig b/src/Zcu/PerThread.zig
---- a/src/Zcu/PerThread.zig	2027-01-01 15:52:14
-+++ b/src/Zcu/PerThread.zig	2027-01-01 15:52:14
+--- a/src/Zcu/PerThread.zig	2027-01-01 19:37:30
++++ b/src/Zcu/PerThread.zig	2027-01-01 19:37:30
 @@ -1920,6 +1920,24 @@
          .value = nav_val.toIntern(),
      });
@@ -72,7 +91,7 @@ diff -ru a/src/Zcu/PerThread.zig b/src/Zcu/PerThread.zig
              error.WriteFailed => switch (stderr.file_writer.err.?) {
                  error.Canceled => |e| return e,
                  else => break :p,
-@@ -4582,15 +4601,34 @@
+@@ -4582,15 +4601,36 @@
      return codegen.generateFunction(lf, pt, func_index, air, &liveness);
  }
  
@@ -104,12 +123,14 @@ diff -ru a/src/Zcu/PerThread.zig b/src/Zcu/PerThread.zig
      const ip = &zcu.intern_pool;
 +    const nav = zcu.funcInfo(air_func).owner_nav;
 +    try printSource(pt, nav, w);
++    // A reader matches it with the type of each call through a value.
++    try w.print("# Type: {f}\n", .{Type.fromInterned(zcu.funcInfo(air_func).ty).fmt(zcu)});
      try w.print("# Begin Function AIR: {f}:\n", .{fqn.fmt(ip)});
      try air.write(w, zcu, liveness);
      try w.print("# End Function AIR: {f}\n\n", .{fqn.fmt(ip)});
 diff -ru a/src/print_value.zig b/src/print_value.zig
---- a/src/print_value.zig	2027-01-01 15:52:14
-+++ b/src/print_value.zig	2027-01-01 15:52:14
+--- a/src/print_value.zig	2027-01-01 19:37:30
++++ b/src/print_value.zig	2027-01-01 19:37:30
 @@ -12,7 +12,7 @@
  const Writer = std.Io.Writer;
  const assert = std.debug.assert;

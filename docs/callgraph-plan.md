@@ -218,19 +218,19 @@ minutes. Each person still builds, and again for each Zig version.
 
 ### Calls through a value
 
-AIR already has types. A call through a value reads an instruction with a function
-pointer type, and a field read shows the type and the field. A function that is
-only referenced has no type in the text.
+Done, steps 1, 2 and 4: `zig.patch` writes the type of each function and of each
+call through a value, and each such call gets a `may call` edge to the functions
+of that type whose address is used. `--callers` and `--path` say when a call has
+no known target.
 
-1. **Write the type of each function.** Add a `# Type:` line to `zig.patch`, next
-   to `# Source:`.
-2. **Link each such call to its candidates:** the functions whose address is used
-   and whose type is the same. Give these edges the kind `may call`.
-3. **Use the field.** For a call through a field of a struct, keep only the values
-   of that field. A value that the reader cannot follow stays unknown.
-4. **Show what is unknown.** `--callers`, `--path` and `--cycles` say when a call
-   with no known target can change the answer.
-5. **`--why=<name>`.** The shortest chain from a root to the function.
+The type alone is wide. On `toolsx` there are 8 `may call` edges, and some are
+wrong: all `Io` tasks start through one type. On `stdx` there are about 30,000,
+most through writers, and 9,500 certain edges.
+
+1. **Use the field.** For a call through a field of a struct, keep only the values
+   of that field. A value that the reader cannot follow stays unknown. Measure
+   first how much this removes: each writer stays a target of its own field.
+2. **`--why=<name>`.** The shortest chain from a root to the function.
 
 Zig has no type information before AIR: ZIR is made before type analysis.
 The patch could also write `Zcu.reference_table`, which has each reference between
@@ -286,9 +286,8 @@ this before you design the key. A key that misses a file gives old answers.
 
 | Order | Work                          | Why                                     |
 | ----- | ----------------------------- | --------------------------------------- |
-| 1     | Calls through a value         | An answer must not miss callers         |
-| 2     | Compiler setup, steps 1 and 2 | The tool keeps working with new Zig     |
-| 3     | The rest                      | As needed                               |
+| 1     | Compiler setup, steps 1 and 2 | The tool keeps working with new Zig     |
+| 2     | The rest                      | As needed                               |
 
 ## Later, only if needed
 
