@@ -509,6 +509,18 @@ test "the report shows shares, times and locations, and no control characters" {
     , writer.buffered());
 }
 
+test "the report replaces C1 controls and bytes that are not UTF-8" {
+    var buffer: [2048]u8 = undefined;
+    var writer: Io.Writer = .fixed(&buffer);
+    var rows = [_]stats.Row{.{ .name = "load\u{9b}2J", .file = "a\xff.zig", .line = 7, .count = 1 }};
+    try report.write(.{ .writer = &writer, .mode = .no_color }, .{
+        .rows = &rows,
+        .thread_count = 1,
+    }, .{ .width = 72 });
+
+    try testing.expect(std.mem.find(u8, writer.buffered(), "load?2J  a?.zig:7") != null);
+}
+
 test "a warning tells that lost events make the totals low" {
     var buffer: [512]u8 = undefined;
     var writer: Io.Writer = .fixed(&buffer);

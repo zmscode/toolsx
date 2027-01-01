@@ -4,6 +4,8 @@
 
 ### Changed
 
+- `toolsx trace` also replaces C1 control characters and bytes that are not UTF-8
+  in names and paths from the trace file.
 - `toolsx bench --pick` shows a list that you move through with the arrow keys.
 - The progress line of `bench` is cut to the width of the window.
 - **Breaking:** a flag of `toolsx mutate` takes its value with `=`, as in

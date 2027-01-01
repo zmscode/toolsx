@@ -9,6 +9,7 @@ const stats = @import("stats.zig");
 const draw = stdx.Io.Terminal.draw;
 const Style = stdx.Io.Terminal.Style;
 const writeStyled = stdx.Io.Terminal.writeStyled;
+const writeSafe = stdx.Io.Terminal.writeSafe;
 
 /// The rows that the report shows without `--top`.
 pub const top_default = 20;
@@ -194,23 +195,21 @@ fn writePaths(
     try writer.writeByte('\n');
     const shown_max: usize = if (options.top == 0) paths.len else paths_shown_max;
     const least_ns = options.hide_below / 100 * @as(f64, @floatFromInt(self_sum_ns));
-    // Tells, for each level, if the tree has one more branch below.
-    var more: [indent_depth_max + 1]bool = @splat(false);
+    var guides: draw.Tree = .{ .style = tree };
     var shown: usize = 0;
     for (paths, 0..) |path, index| {
         // A path is never larger than its parent, so this hides a whole branch.
         if (@as(f64, @floatFromInt(path.total_ns)) < least_ns) continue;
         if (shown == shown_max) break;
         shown += 1;
-        const depth = @min(path.depth, indent_depth_max);
-        more[depth] = hasSibling(paths[index..], least_ns);
         try writeShare(terminal, 100 * ratio(path.total_ns, self_sum_ns), null);
         try writer.writeByte(' ');
         const self_percent = 100 * ratio(path.self_ns, self_sum_ns);
         try writeShare(terminal, self_percent, heatOf(self_percent));
         try writeColumn(writer, path.total_ns);
         try writer.writeAll("  ");
-        try writeBranch(terminal, more[0 .. depth + 1]);
+        const is_last = !hasSibling(paths[index..], least_ns);
+        try guides.guide(terminal, @min(path.depth, indent_depth_max), is_last);
         try writeName(terminal, path.name, heatOf(self_percent));
         if (path.recursive) try writeStyled(terminal, dim, " (recursive)");
         if (path.file) |file| {
@@ -238,14 +237,6 @@ fn hasSibling(paths: []const stats.Path, least_ns: f64) bool {
     }
 
     return false;
-}
-
-/// The lines of the tree before a name. `more` has one item for each level, and
-/// the first level has no line.
-fn writeBranch(terminal: Io.Terminal, more: []const bool) !void {
-    if (more.len < 2) return;
-    for (more[1 .. more.len - 1]) |goes_on| try writeStyled(terminal, tree, if (goes_on) "│  " else "   ");
-    try writeStyled(terminal, tree, if (more[more.len - 1]) "├─ " else "└─ ");
 }
 
 /// The values of each counter, and where its peak was.
@@ -287,7 +278,7 @@ fn writeCounter(terminal: Io.Terminal, counter: stats.Counter) !void {
     try writeName(terminal, counter.name, null);
     if (counter.series.len > 0) {
         try writer.writeByte('.');
-        try writeClean(writer, counter.series);
+        try writeSafe(writer, counter.series);
     }
     try writer.writeAll("\n    peak at ");
     try writer.writeByte(if (counter.peak_at_ns < 0) '-' else '+');
@@ -295,7 +286,7 @@ fn writeCounter(terminal: Io.Terminal, counter: stats.Counter) !void {
     try writer.print(", thread {d}", .{counter.peak_thread});
     for (counter.peak_spans, 0..) |span, index| {
         try writer.writeAll(if (index == 0) ", in " else " › ");
-        try writeClean(writer, span);
+        try writeSafe(writer, span);
     }
     try writer.writeByte('\n');
 }
@@ -378,13 +369,13 @@ fn setForeground(terminal: Io.Terminal, style: Style) !void {
 fn writeName(terminal: Io.Terminal, name: []const u8, heat: ?Style) !void {
     try terminal.setColor(.bold);
     if (heat) |style| try setForeground(terminal, style);
-    try writeClean(terminal.writer, name);
+    try writeSafe(terminal.writer, name);
     try terminal.setColor(.reset);
 }
 
 fn writeLocation(terminal: Io.Terminal, path: []const u8, line: u32) !void {
     try terminal.setColor(.blue);
-    try writeClean(terminal.writer, path);
+    try writeSafe(terminal.writer, path);
     try terminal.writer.print(":{d}", .{line});
     try terminal.setColor(.reset);
 }
@@ -398,10 +389,4 @@ fn writeColumn(writer: *Io.Writer, ns: u64) Io.Writer.Error!void {
     const written = text.buffered();
     try writer.splatByteAll(' ', 1 + column_width -| draw.textWidth(written));
     try writer.writeAll(written);
-}
-
-/// Writes text from the file. A control character becomes `?`, so that the file
-/// cannot control the terminal.
-fn writeClean(writer: *Io.Writer, text: []const u8) Io.Writer.Error!void {
-    for (text) |byte| try writer.writeByte(if (std.ascii.isControl(byte)) '?' else byte);
 }
