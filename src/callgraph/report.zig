@@ -9,6 +9,7 @@ const air = @import("air.zig");
 const graph_file = @import("graph.zig");
 const unused = @import("unused.zig");
 
+const draw = @import("stdx").Io.Terminal.draw;
 const Graph = graph_file.Graph;
 const NodeIndex = air.NodeIndex;
 
@@ -269,6 +270,8 @@ const Branch = struct {
     node: NodeIndex,
     level: u32,
     note: []const u8,
+    /// No branch of the same node comes after this one.
+    is_last: bool = true,
 };
 
 /// The nodes that `root` leads to in `graph`, as a tree. A node that the tree
@@ -276,11 +279,13 @@ const Branch = struct {
 fn writeTree(report: Report, graph: Graph, root: NodeIndex, depth: u32) WriteError!void {
     var waiting: std.ArrayList(Branch) = .empty;
     var seen: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty;
+    var guides: draw.Tree = .{};
     try waiting.append(report.arena, .{ .node = root, .level = 0, .note = "" });
     // Each node opens its branches one time, so this ends.
     while (waiting.pop()) |branch| {
         const repeated = (try seen.getOrPut(report.arena, branch.node)).found_existing;
-        try writeNode(report, branch.node, branch.level, branch.note);
+        try guides.guide(report.terminal, branch.level, branch.is_last);
+        try writeNode(report, branch.node, 0, branch.note);
         if (repeated or branch.level == depth) continue;
 
         const links = graph.linksOf(branch.node);
@@ -288,7 +293,12 @@ fn writeTree(report: Report, graph: Graph, root: NodeIndex, depth: u32) WriteErr
         var index = links.len;
         while (index > 0) : (index -= 1) {
             const link = links[index - 1];
-            try waiting.append(report.arena, .{ .node = link.node, .level = branch.level + 1, .note = noteOf(link.kind) });
+            try waiting.append(report.arena, .{
+                .node = link.node,
+                .level = branch.level + 1,
+                .note = noteOf(link.kind),
+                .is_last = index == links.len,
+            });
         }
     }
 }

@@ -293,7 +293,7 @@ const Tally = struct {
 fn writeFinding(terminal: Io.Terminal, path: []const u8, finding: Finding) !void {
     const is_warning = finding.level == .warn;
     const severity = if (is_warning) "warning" else "error";
-    try style.print(terminal, .place, "{s}:{d}:{d}:", .{ path, finding.line, finding.column });
+    try style.printPlace(terminal, path, ":{d}:{d}:", .{ finding.line, finding.column });
     try terminal.writer.writeByte(' ');
     try style.print(terminal, if (is_warning) .warning else .failure, "{s}:", .{severity});
     try terminal.writer.print(" {s} ", .{finding.message});
@@ -316,7 +316,7 @@ fn checkFile(
     const findings = checkSource(arena, rules, source) catch |err| {
         if (err != error.ParseFailed) return err;
         tally.error_count += 1;
-        try style.print(terminal, .place, "{s}:", .{path});
+        try style.printPlace(terminal, path, ":", .{});
         try terminal.writer.writeAll(" not checked, does not parse\n");
 
         return;

@@ -18,6 +18,7 @@ const config_file = @import("../config.zig");
 const project_files = @import("../project.zig");
 const style = @import("../style.zig");
 const Flag = @import("stdx").flags.Flag;
+const writeSafe = @import("stdx").Io.Terminal.writeSafe;
 
 /// The flags of `toolsx mutate`. A flag that is not given leaves the setting of
 /// `toolsx.zon`.
@@ -592,7 +593,9 @@ fn readSources(context: *Context) ![]Source {
     defer tree.close(io);
     var paths: std.ArrayList([]const u8) = .empty;
 
-    for (context.options.sources.items) |source_path| {
+    for (context.options.sources.items) |given| {
+        // `./src` and `.` must give the same paths as git and the other flags.
+        const source_path = try std.fs.path.resolve(arena, &.{given});
         if (std.mem.endsWith(u8, source_path, ".zig")) {
             if (!project_files.isExcluded(source_path, context.options.excluded)) try paths.append(arena, source_path);
             continue;
@@ -603,7 +606,7 @@ fn readSources(context: *Context) ![]Source {
         defer walker.deinit();
         while (try walker.next(io)) |entry| {
             if (entry.kind != .file or !isMutable(io, dir, entry.path)) continue;
-            const path = try std.fs.path.join(arena, &.{ source_path, entry.path });
+            const path = try std.fs.path.resolve(arena, &.{ source_path, entry.path });
             if (!project_files.isExcluded(path, context.options.excluded)) try paths.append(arena, path);
         }
     }
@@ -995,7 +998,11 @@ fn baseline(context: *Context, id_count: u32) !?[]Test {
 
     const what = "These tests fail with no mutant. Each test runs alone, in its own process.\n";
     try style.print(terminalOf(context), .failure, what, .{});
-    for (failures) |name| try context.out.print("  {s}\n", .{name});
+    for (failures) |name| {
+        try context.out.writeAll("  ");
+        try writeSafe(context.out, name);
+        try context.out.writeByte('\n');
+    }
 
     return null;
 }
@@ -1449,7 +1456,7 @@ fn listMutants(context: *Context, sources: []const Source) !u8 {
     for (sources) |source| {
         for (source.generated.mutants) |mutant| {
             const terminal = terminalOf(context);
-            try style.print(terminal, .place, "{s}:{d}:{d}:", .{ source.path, mutant.line, mutant.column });
+            try style.printPlace(terminal, source.path, ":{d}:{d}:", .{ mutant.line, mutant.column });
             try context.out.print(" {t} ", .{mutant.kind});
             try writeChange(terminal, mutant.before, mutant.after);
             try context.out.writeByte('\n');
@@ -1507,10 +1514,11 @@ fn printSurvivors(context: *const Context, sources: []const Source, outcomes: st
             const note = if (outcome.same_value) "   (no test gives a different value)" else "";
             const terminal = terminalOf(context);
             try context.out.writeAll("  ");
-            try style.print(terminal, .place, "{s}:{d}:{d}:", .{ source.path, mutant.line, mutant.column });
+            try style.printPlace(terminal, source.path, ":{d}:{d}:", .{ mutant.line, mutant.column });
             try context.out.writeByte(' ');
             try writeChange(terminal, mutant.before, mutant.after);
-            try context.out.print("   {s}", .{mutant.line_text});
+            try context.out.writeAll("   ");
+            try writeSafe(context.out, mutant.line_text);
             try style.print(terminal, .note, "{s}", .{note});
             try context.out.writeByte('\n');
         }

@@ -35,13 +35,21 @@ fn git(arena: Allocator, io: Io, dir: []const u8, args: []const []const u8) ![]c
 /// file has all its lines.
 pub fn changedLines(arena: Allocator, io: Io, dir: []const u8, ref: []const u8) !Changes {
     var changes: Changes = .empty;
-    const diff = try git(arena, io, dir, &.{ "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", ref, "--" });
+    // The settings of the user must not change the prefixes or quote a name.
+    // `--end-of-options` stops a `ref` that starts with `-` from being an option.
+    const diff = try git(arena, io, dir, &.{
+        "-c",            "core.quotePath=false", "diff",            "-U0",        "--no-color",
+        "--no-ext-diff", "--src-prefix=a/",      "--dst-prefix=b/", "--relative", "--end-of-options",
+        ref,             "--",
+    });
     var path: ?[]const u8 = null;
     var lines = std.mem.splitScalar(u8, diff, '\n');
 
     while (lines.next()) |line| {
         if (std.mem.startsWith(u8, line, "+++ ")) {
-            path = if (std.mem.startsWith(u8, line, "+++ b/")) line["+++ b/".len..] else null;
+            // A name with a space has a tab after it.
+            const name = std.mem.cutPrefix(u8, line, "+++ b/");
+            path = if (name) |found| std.mem.trimEnd(u8, found, "\t") else null;
             continue;
         }
         const range = hunkLines(line) orelse continue;
@@ -49,8 +57,8 @@ pub fn changedLines(arena: Allocator, io: Io, dir: []const u8, ref: []const u8) 
         try entry.value_ptr.append(arena, range);
     }
 
-    const untracked = try git(arena, io, dir, &.{ "ls-files", "--others", "--exclude-standard" });
-    var names = std.mem.tokenizeScalar(u8, untracked, '\n');
+    const untracked = try git(arena, io, dir, &.{ "ls-files", "-z", "--others", "--exclude-standard" });
+    var names = std.mem.tokenizeScalar(u8, untracked, 0);
     while (names.next()) |name| {
         const entry = try changes.getOrPutValue(arena, name, .empty);
         try entry.value_ptr.append(arena, .{ .first = 1, .last = std.math.maxInt(u32) });

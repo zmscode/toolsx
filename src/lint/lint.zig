@@ -125,7 +125,7 @@ pub const Report = struct {
 
         const role: style.Role = if (finding.level == .warn) .warning else .failure;
         const terminal: std.Io.Terminal = .{ .writer = report.terminal, .mode = report.mode };
-        try style.print(terminal, .place, "{s}:{d}:{d}:", .{ path, finding.line, finding.column });
+        try style.printPlace(terminal, path, ":{d}:{d}:", .{ finding.line, finding.column });
         try report.terminal.writeByte(' ');
         try style.print(terminal, role, "{s}:", .{severity});
         try report.terminal.print(" {s} ", .{finding.message});
@@ -482,7 +482,7 @@ pub fn lintSource(
         const at = file.tree.tokenLocation(0, first.token);
 
         const terminal: std.Io.Terminal = .{ .writer = out, .mode = report.mode };
-        try style.print(terminal, .place, "{s}:{d}:{d}:", .{ path, at.line + 1, at.column + 1 });
+        try style.printPlace(terminal, path, ":{d}:{d}:", .{ at.line + 1, at.column + 1 });
         try out.writeByte(' ');
         try style.print(terminal, .failure, "error:", .{});
         try out.writeAll(" not checked, does not parse: ");

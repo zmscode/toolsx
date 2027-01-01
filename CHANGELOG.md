@@ -2,8 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `toolsx mutate --since` finds the changes with any git prefix setting, and in
+  files with spaces or non-ASCII names. A ref that starts with `-` is not an
+  option.
+- `mutate` accepts `.` and `./src` as sources with `--since`, `--only` and
+  exclusions.
+- `lint`, `docs --check`, `tests` and `mutate` show `?` for a control
+  character in a path or test name.
+- `docs` warns when it cannot open a browser.
+
 ### Changed
 
+- `toolsx callgraph --callers` and `--callees` draw the lines of the tree.
+- `callgraph` decodes the escapes in the output of `zig env`.
 - `toolsx trace` also replaces C1 control characters and bytes that are not UTF-8
   in names and paths from the trace file.
 - `toolsx bench --pick` shows a list that you move through with the arrow keys.

@@ -7,6 +7,7 @@
 //! with the `test` blocks of the source.
 
 const std = @import("std");
+const writeSafe = @import("stdx").Io.Terminal.writeSafe;
 const Allocator = std.mem.Allocator;
 const Ast = std.zig.Ast;
 const Io = std.Io;
@@ -466,7 +467,7 @@ pub fn writeReport(
         missing_count += missing;
 
         if (missing == source.tests.len and missing > 1) {
-            try writeError(terminal, "{s}:", .{source.path});
+            try writeError(terminal, source.path, ":", .{});
             try out.print(" none of its {d} tests runs. Import the file in a `test {{}}` block.\n", .{missing});
             continue;
         }
@@ -483,21 +484,30 @@ pub fn writeReport(
 }
 
 /// Writes the place of a fault and the word `error:`.
-fn writeError(terminal: Io.Terminal, comptime format: []const u8, args: anytype) Io.Terminal.SetColorError!void {
-    try style.print(terminal, .place, format, args);
+fn writeError(
+    terminal: Io.Terminal,
+    path: []const u8,
+    comptime suffix: []const u8,
+    args: anytype,
+) Io.Terminal.SetColorError!void {
+    try style.printPlace(terminal, path, suffix, args);
     try terminal.writer.writeByte(' ');
     try style.print(terminal, .failure, "error:", .{});
 }
 
 fn writeMissing(terminal: Io.Terminal, path: []const u8, test_block: Test) Io.Terminal.SetColorError!void {
     const out = terminal.writer;
-    try writeError(terminal, "{s}:{d}:", .{ path, test_block.line });
+    try writeError(terminal, path, ":{d}:", .{test_block.line});
     try out.writeByte(' ');
 
     if (std.mem.startsWith(u8, test_block.leaf, "test.")) {
-        try out.print("test \"{s}\"", .{test_block.leaf["test.".len..]});
+        // The name has its escapes decoded, so it can hold control characters.
+        try out.writeAll("test \"");
+        try writeSafe(out, test_block.leaf["test.".len..]);
+        try out.writeByte('"');
     } else if (std.mem.startsWith(u8, test_block.leaf, "decltest.")) {
-        try out.print("test {s}", .{test_block.leaf["decltest.".len..]});
+        try out.writeAll("test ");
+        try writeSafe(out, test_block.leaf["decltest.".len..]);
     } else {
         try out.writeAll("test {}");
     }
@@ -554,7 +564,7 @@ fn readSources(arena: Allocator, io: Io, paths: []const []const u8, terminal: Io
         const tests = findTests(arena, text) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.ParseFailed, error.InvalidLiteral => {
-                try style.print(terminal, .place, "{s}:", .{path});
+                try style.printPlace(terminal, path, ":", .{});
                 try terminal.writer.writeByte(' ');
                 try style.print(terminal, .warning, "warning:", .{});
                 try terminal.writer.writeAll(" not checked, does not parse\n");

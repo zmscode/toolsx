@@ -30,9 +30,9 @@ fn expectReport(expected: []const u8, code: u8, query: report.Query) !void {
 test "callees are a tree, and a repeated function has no branches" {
     try expectReport(
         \\main  src/a.zig:1
-        \\  a.run  src/a.zig:5
-        \\    a.run  src/a.zig:5
-        \\    b.run  src/a.zig:9  reference
+        \\└─ a.run  src/a.zig:5
+        \\   ├─ a.run  src/a.zig:5
+        \\   └─ b.run  src/a.zig:9  reference
         \\
     , 0, .{ .callees = "main" });
 }
@@ -40,9 +40,9 @@ test "callees are a tree, and a repeated function has no branches" {
 test "callers go the other way" {
     try expectReport(
         \\b.run  src/a.zig:9
-        \\  a.run  src/a.zig:5  reference
-        \\    main  src/a.zig:1
-        \\    a.run  src/a.zig:5
+        \\└─ a.run  src/a.zig:5  reference
+        \\   ├─ main  src/a.zig:1
+        \\   └─ a.run  src/a.zig:5
         \\
     , 0, .{ .callers = "b.run" });
 }
@@ -172,7 +172,7 @@ test "callers show a call through a value, and say which calls have no target" {
 
     try testing.expectEqualStrings(
         \\b  src/a.zig:5
-        \\  a  src/a.zig:1  may call
+        \\└─ a  src/a.zig:1  may call
         \\note: calls through a value with no known target: 2. The answer can be incomplete.
         \\
     , output.written());

@@ -47,12 +47,22 @@ test "airArgs asks for LLVM on x86_64, by the target or by the computer" {
     );
 }
 
-test "envValue reads one value of zig env" {
-    const text = ".{\n    .lib_dir = \"/opt/zig/lib\",\n    .version = \"0.17.1\",\n}\n";
+test "readEnv reads the values of zig env, with their escapes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\.{
+        \\    .lib_dir = "C:\\zig\\lib",
+        \\    .version = "0.17.1",
+        \\    .env = .{ .HOME = null },
+        \\}
+        \\
+    ;
+    const env = (try callgraph.readEnv(arena.allocator(), text)).?;
 
-    try testing.expectEqualStrings("/opt/zig/lib", callgraph.envValue(text, "lib_dir").?);
-    try testing.expectEqualStrings("0.17.1", callgraph.envValue(text, "version").?);
-    try testing.expectEqual(null, callgraph.envValue(text, "std_dir"));
+    try testing.expectEqualStrings("C:\\zig\\lib", env.lib_dir);
+    try testing.expectEqualStrings("0.17.1", env.version);
+    try testing.expectEqual(null, try callgraph.readEnv(arena.allocator(), ".{ .version = \"0.17.1\" }"));
 }
 
 test "isOfProject leaves out the programs of zig build" {

@@ -3,6 +3,7 @@
 //! goes to a pipe or a file. `zig` obeys the same two variables.
 
 const std = @import("std");
+const writeSafe = @import("stdx").Io.Terminal.writeSafe;
 const Io = std.Io;
 const Terminal = std.Io.Terminal;
 
@@ -76,6 +77,25 @@ pub fn print(
         .note => try terminal.setColor(.dim),
     }
     try terminal.writer.print(format, args);
+    try terminal.setColor(.reset);
+}
+
+/// Writes a path with the look of `.place`, then `suffix`, such as a line
+/// number. A control character in the path becomes `?`, so that the name of a
+/// file cannot control the terminal.
+pub fn printPlace(
+    /// Where the text goes, and its colour mode.
+    terminal: Terminal,
+    /// The path.
+    path: []const u8,
+    /// The format of the text after the path.
+    comptime suffix: []const u8,
+    /// The values of `suffix`.
+    args: anytype,
+) Terminal.SetColorError!void {
+    try terminal.setColor(.bold);
+    try writeSafe(terminal.writer, path);
+    try terminal.writer.print(suffix, args);
     try terminal.setColor(.reset);
 }
 

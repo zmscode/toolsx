@@ -18,7 +18,7 @@
 //! ```
 
 const std = @import("std");
-const builtin = @import("builtin");
+const stdx = @import("stdx");
 const Io = std.Io;
 const style = @import("../style.zig");
 const env = @import("env.zig");
@@ -373,19 +373,7 @@ fn send(request: *std.http.Server.Request, page: Page, contents: []const u8) !vo
 /// Opens `url` in the default browser. A failure gives only a warning, because the
 /// user can open the address.
 fn openBrowser(io: Io, url: []const u8) void {
-    const program = switch (builtin.os.tag) {
-        .windows => "explorer",
-        .macos => "open",
-        // lint:allow switch_else: the other systems use the XDG command.
-        else => "xdg-open",
-    };
-    var child = std.process.spawn(io, .{
-        .argv = &.{ program, url },
-        .stdin = .ignore,
-        .stdout = .ignore,
-        .stderr = .ignore,
-    }) catch |err| return std.log.warn("cannot open a browser: {t}", .{err});
-    _ = child.wait(io) catch |err| std.log.warn("cannot open a browser: {t}", .{err});
+    stdx.os.openWithDefaultApp(io, url) catch |err| std.log.warn("cannot open a browser: {t}", .{err});
 }
 
 test {

@@ -69,9 +69,10 @@ pub fn collect(
     settings: Settings,
 ) !Collected {
     const environment = try output(arena, io, &.{ settings.zig, "env" });
-    const lib_dir = envValue(environment, "lib_dir") orelse return fail("`zig env` gives no lib_dir", .{});
-    const version = envValue(environment, "version") orelse return fail("`zig env` gives no version", .{});
-    try checkVersion(arena, io, settings.compiler, version);
+    const env = try readEnv(arena, environment) orelse
+        return fail("`zig env` gives no lib_dir and version", .{});
+    const lib_dir = env.lib_dir;
+    try checkVersion(arena, io, settings.compiler, env.version);
 
     var programs: std.ArrayList(air.Program) = .empty;
     var done: std.StringHashMapUnmanaged(void) = .empty;
@@ -260,13 +261,22 @@ fn writeErrors(io: Io, text: []const u8) !void {
     }
 }
 
-/// A value of the output of `zig env`, such as `lib_dir`.
-pub fn envValue(text: []const u8, comptime name: []const u8) ?[]const u8 {
-    const mark = "." ++ name ++ " = \"";
-    const start = (std.mem.find(u8, text, mark) orelse return null) + mark.len;
-    const end = std.mem.findScalarPos(u8, text, start, '"') orelse return null;
+/// The values of `zig env` that the tool uses.
+pub const Env = struct { lib_dir: []const u8, version: []const u8 };
 
-    return text[start..end];
+/// Reads the output of `zig env`. Null when it does not have the values.
+pub fn readEnv(
+    /// An arena, because the function frees nothing.
+    arena: Allocator,
+    text: []const u8,
+) Allocator.Error!?Env {
+    const parsed = stdx.zon.parse(Env, arena, text, .{ .ignore_unknown_fields = true }) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+
+        return null;
+    };
+
+    return parsed.value;
 }
 
 /// False for the programs that `zig build` compiles for itself, such as the one
