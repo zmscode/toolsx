@@ -1,11 +1,18 @@
 # Plan: `toolsx callgraph`
 
 Status, 2027-01-01: the tool works. The fixes for correct answers are done. Speed,
-polish and some hardening remain. The source is the "callgraph" section of
-[ideas.md](ideas.md). The tests here used Zig 0.17.1 on macOS (aarch64).
+some polish and hardening remain. The ideas are in [ideas.md](ideas.md). The tests
+here used Zig 0.17.1 on macOS (aarch64).
 
 How to use the tool is in [callgraph.md](../src/callgraph/callgraph.md). This
 document gives the decisions, the facts behind them and the work that remains.
+
+## Goal
+
+Code that an AI writes needs tools that are thorough and hard to break, so that the
+code is correct and stays correct for years. For `callgraph` this means: both
+questions matter, who calls this and what is never used. An answer that can be
+incomplete must say so. The tool must keep working with new versions of Zig.
 
 ## Decisions
 
@@ -37,13 +44,19 @@ which function most of these call. This is the reason to not use the AST.
 
 ## Similar projects
 
-- [zig-mapper](https://github.com/zigtools/zig-mapper): uses ZLS and the AST, and
-  writes DOT. Its README says not to use it. The last commit is from March 2023.
-- [calligrapher](https://github.com/rand/calligrapher): written in Zig, but it
-  reads only Python, with tree-sitter. Its `query` command is not implemented.
+From their source code on 2027-01-01, unless the table says other. Nothing was run.
 
-Neither one is a base for this tool. Cycle and reachability queries are the part
-to write ourselves, and they are small.
+| Project | What it does | What to copy |
+| --- | --- | --- |
+| Go [`callgraph`](https://pkg.go.dev/golang.org/x/tools/go/callgraph) (`rta`, `vta`) | A call through a value goes to each function whose address is used and whose type is the same. `vta` also follows values through fields | Both, for calls through a value |
+| Go [`deadcode`](https://pkg.go.dev/golang.org/x/tools/cmd/deadcode) | Declared functions minus those reachable from the roots. `-whylive` shows a chain from a root | `--why`, and reachability for `--unused` |
+| [cargo-call-stack](https://github.com/japaric/cargo-call-stack) | One fake node for each function type. Unknown targets are a `?` node. It needs one fixed nightly, and its last push is from 2024 | The `?` node. Do not depend on one compiler version with no check |
+| LLVM `CallGraph` | Explicit nodes for callers and callees outside the module | The same |
+| [zwanzig](https://github.com/forketyfork/zwanzig) | AST only. An unknown receiver counts as a use of each such name. Public API files are exempt | Exempt public API, and comments that suppress a finding |
+| [fallow](https://github.com/fallow-rs/fallow), [knip](https://knip.dev/) (docs only) | A baseline file of known findings. A stale entry fails. fallow exits with 2, not 0, when it cannot judge | A baseline by name, not by line, for `check` |
+| [Kani](https://github.com/model-checking/kani) | `setup` downloads a prebuilt bundle for the platform | Prebuilt compilers |
+| [dylint](https://github.com/trailofbits/dylint) | Builds its driver one time for each toolchain and keeps it in the home directory | The same, for `--setup` |
+| [zig-mapper](https://github.com/zigtools/zig-mapper), [calligrapher](https://github.com/rand/calligrapher), ZLS | The AST, tree-sitter or ZLS. Not complete, or for a different language | Nothing for the calls. zig-mapper groups its DOT output by container |
 
 ## The compiler for AIR
 
@@ -190,32 +203,66 @@ it takes 0.5 s.
 
 ## Remaining work
 
+### Compiler setup
+
+Each person must now build a compiler, and again for each Zig version.
+
+1. **`toolsx callgraph --setup`.** Put `zig.patch` and the build steps in the
+   binary. Keep the compiler in `~/.cache/toolsx/zig-air/<zig version>`, and find
+   it there with no setting. Run the checks of `callgraph-check` after the build.
+   _Done when:_ one command on a new computer makes `toolsx callgraph` work.
+2. **Prebuilt compilers.** CI builds one for each Zig version and platform, and
+   puts it in a GitHub release. `--setup` downloads it, checks a SHA-256 that is
+   in `toolsx`, and builds from source only when there is none.
+3. **A job for new Zig versions.** It applies `zig.patch` to each new Zig and runs
+   `callgraph-check`.
+
+### Calls through a value
+
+AIR already has types. A call through a value reads an instruction with a function
+pointer type, and a field read shows the type and the field. A function that is
+only referenced has no type in the text.
+
+1. **Write the type of each function.** Add a `# Type:` line to `zig.patch`, next
+   to `# Source:`.
+2. **Link each such call to its candidates:** the functions whose address is used
+   and whose type is the same. Give these edges the kind `may call`.
+3. **Use the field.** For a call through a field of a struct, keep only the values
+   of that field. A value that the reader cannot follow stays unknown.
+4. **Show what is unknown.** `--callers`, `--path` and `--cycles` say when a call
+   with no known target can change the answer.
+5. **`--why=<name>`.** The shortest chain from a root to the function.
+
+Zig has no type information before AIR: ZIR is made before type analysis.
+The patch could also write `Zcu.reference_table`, which has each reference between
+declarations. It does not say if a reference is a call.
+
+### The next Zig version
+
+The master branch of Zig has no `--verbose-air` (seen 2027-01-01). AIR is printed
+with `--debug-log`, which needs a compiler that is built with `-Dlog`. Change the
+patch, the build steps and the reader for that version.
+
 ### Hardening
 
-1. **Give the programs a time limit.** The patched compiler has none. Run it with
-   `stdx.os.run`, which has a limit and takes a `stdx.mem.ByteSize`.
-2. **Feed the reader bad text.** Add a fuzz test for `air.parse`: cut blocks, and
-   strings that contain `(function '` or `# End`.
-3. **Find the `--path` failure.** It exited with 1 and no output one time. Three
-   more runs of the same question passed. Run it in a loop.
-4. **Try Linux and x86_64.** The tool never ran there. For x86_64 it adds
+Done: each compile with the patched compiler stops after 600 s, and tests give
+`air.parse` cut, changed and random text. The `--path` failure did not come back
+in 200 runs on `testdata/callgraph` and 84 runs on `toolsx`, so its cause stays
+unknown.
+
+1. **Try Linux and x86_64.** The tool never ran there. For x86_64 it adds
    `-fllvm`, and the compiler has no LLVM, so test that first.
 
 ### Polish
 
-1. **A script that builds the compiler.** It gets the Zig source, applies
-   `zig.patch`, builds, and prints the path. Today each person does this by hand,
-   so this is the largest gain here.
-2. **Find the compiler without the flag.** Read an environment variable, such as
-   `TOOLSX_ZIG_AIR`, after `--compiler` and before `toolsx.zon`. A path in a
-   shared `toolsx.zon` is wrong on other computers.
-3. **A clear first error.** When there is no compiler, say how to get one. The
-   message now names this document.
-4. **Names that are easy to type.** For a name that does not exist, show the names
-   that are near it.
-5. **A more useful summary.** Add the functions with the most callers.
-6. **Explain "not compiled".** Group it: other target, comptime only, and no
+Done: `build-compiler.sh` builds the compiler, `TOOLSX_ZIG_AIR` gives its path,
+and the message without a compiler says both. An unknown name gives the near
+names, and the summary lists the functions with the most callers.
+
+1. **Explain "not compiled".** Group it: other target, comptime only, and no
    build. The tool cannot know all of these, so measure first how many it can.
+2. **Progress for each phase.** The progress line now shows only `zig build <step>`.
+   Also show the compile, read and report phases, with the count of programs.
 
 ### Speed and memory
 
@@ -236,16 +283,14 @@ Measure after each step.
 Step 2 needs a list of the source files of a program. Check what Zig gives for
 this before you design the key. A key that misses a file gives old answers.
 
-Show the phases of a long run with a progress line: build, compile, read and
-report.
-
 ## Order
 
-| Order | Work                     | Why                                |
-| ----- | ------------------------ | ---------------------------------- |
-| 1     | Polish, steps 1 to 3     | Another person can use the tool    |
-| 2     | Speed, steps 1 to 3      | Worth it if the tool is still slow |
-| 3     | The rest                 | As needed                          |
+| Order | Work                          | Why                                     |
+| ----- | ----------------------------- | --------------------------------------- |
+| 1     | Compiler setup, step 1        | Without it, few people use the tool     |
+| 2     | Calls through a value         | An answer must not miss callers         |
+| 3     | Compiler setup, steps 2 and 3 | The tool keeps working with new Zig     |
+| 4     | The rest                      | As needed                               |
 
 ## Later, only if needed
 
@@ -253,14 +298,10 @@ Cycles in `toolsx check`, a TUI view and several targets in one graph.
 
 ## Open questions
 
-- Is a compiler from source acceptable for each person who uses `callgraph`, and
-  again for each Zig version?
 - A larger patch can write only the edges, in a format that `toolsx` owns. The
   reader is then very small. The patch is harder to keep.
 - Which functions of a library are roots? `pub` functions that no test calls are
   not in AIR, so the tool cannot see what they call.
-- Is dead code the main goal? If it is, a `lint` rule for private functions that
-  nothing in their file names is much smaller. It needs no compilation.
 - Must it work on a project that does not compile, or follow calls into C code?
   This plan says no to both.
 

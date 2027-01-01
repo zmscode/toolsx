@@ -142,3 +142,16 @@ test "writeIncomplete names the steps that failed, and says nothing when none di
         output.written(),
     );
 }
+
+test "an unknown name gives the near names" {
+    try expectReport(
+        \\error: the graph has no function named mian
+        \\
+    , 1, .{ .callees = "mian" });
+    try expectReport(
+        \\error: the graph has no function named mainn
+        \\Near names:
+        \\  main  src/a.zig:1
+        \\
+    , 1, .{ .callees = "mainn" });
+}

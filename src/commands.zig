@@ -278,7 +278,7 @@ const CallgraphFlags = struct {
     format: callgraph_formats.Format = .text,
     /// One `zig build` step to read, instead of `install` and the test step.
     step: ?[]const u8 = null,
-    /// The compiler with the patch, instead of the one in `toolsx.zon`.
+    /// The compiler with the patch, instead of the one in `TOOLSX_ZIG_AIR` or `toolsx.zon`.
     compiler: ?[]const u8 = null,
 
     pub const about = "Builds the project with a patched compiler and answers who calls what. " ++
@@ -319,13 +319,10 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
 
         return 2;
     }
-    const given: ?[]const u8 = if (parsed.compiler) |path|
-        try project.fromStart(arena, io, context.from, path)
-    else
-        config.tools.callgraph.compiler_path;
-    const compiler = given orelse {
-        std.log.err("give the patched compiler with --compiler=<path>, or set " ++
-            ".tools.callgraph.compiler_path in {s}. See docs/callgraph-plan.md of toolsx.", .{config_file.file_name});
+    const compiler = try callgraphCompiler(context, parsed.compiler, config.tools.callgraph.compiler_path) orelse {
+        const message = "give the patched compiler with --compiler=<path>, {s} or " ++
+            ".tools.callgraph.compiler_path in {s}. To build one, run src/callgraph/build-compiler.sh of toolsx.";
+        std.log.err(message, .{ callgraph_tool.compiler_variable, config_file.file_name });
 
         return 2;
     };
@@ -361,6 +358,16 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
 
     // An answer that can miss functions is not a pass.
     return if (code == 0 and found.failed_steps.len > 0) 1 else code;
+}
+
+/// The patched compiler: the flag or the variable, as a path from where the user
+/// is, or else the one of `toolsx.zon`. Null when none gives one.
+fn callgraphCompiler(context: Context, flag: ?[]const u8, configured: ?[]const u8) !?[]const u8 {
+    const arena = context.init.arena.allocator();
+    const variable = context.init.environ_map.get(callgraph_tool.compiler_variable);
+    const given = callgraph_tool.compilerOfRun(flag, variable) orelse return configured;
+
+    return try project.fromStart(arena, context.init.io, context.from, given);
 }
 
 fn answerUnused(

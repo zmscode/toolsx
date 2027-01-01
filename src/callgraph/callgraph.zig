@@ -14,6 +14,9 @@ const unused = @import("unused.zig");
 
 /// The largest AIR of one program that the tool reads.
 const air_bytes_max: stdx.mem.ByteSize = .gib(1);
+/// The longest time that one compile with the patched compiler can take. A
+/// healthy one takes seconds.
+const compile_seconds_max = 600;
 
 /// What `collect` gives.
 pub const Collected = struct {
@@ -22,6 +25,19 @@ pub const Collected = struct {
     /// The steps that failed. Then the graph can miss functions and calls.
     failed_steps: []const []const u8,
 };
+
+/// The environment variable that gives the patched compiler.
+pub const compiler_variable = "TOOLSX_ZIG_AIR";
+
+/// The patched compiler that this run gives, from `--compiler` or else from
+/// `compiler_variable`. Null when neither gives one. An empty variable counts
+/// as not set.
+pub fn compilerOfRun(flag: ?[]const u8, variable: ?[]const u8) ?[]const u8 {
+    if (flag) |path| return path;
+    const path = variable orelse return null;
+
+    return if (path.len == 0) null else path;
+}
 
 /// What `collect` needs.
 pub const Settings = struct {
@@ -180,13 +196,16 @@ fn compile(
     command: zig_build.Command,
 ) !air.Program {
     const argv = try airArgs(arena, command.argv, compiler, lib_dir, builtin.cpu.arch);
-    const cwd: std.process.Child.Cwd = if (command.cwd) |path| .{ .path = path } else .inherit;
-    const result = try std.process.run(arena, io, .{
-        .argv = argv,
-        .cwd = cwd,
-        .stderr_limit = .limited64(air_bytes_max.bytes),
+    const result = try stdx.os.run(arena, io, argv, .{
+        .cwd = command.cwd,
+        .stdout = .ignore,
+        .capture_size_max = air_bytes_max,
+        .timeout = .fromSeconds(compile_seconds_max),
     });
-    if (result.term != .exited or result.term.exited != 0) {
+    if (result.status == .timed_out) {
+        return fail("the patched compiler ran for more than {d} s and was stopped", .{compile_seconds_max});
+    }
+    if (!result.ok()) {
         try writeErrors(io, result.stderr);
 
         return fail("the patched compiler cannot compile a program. Its errors are above", .{});

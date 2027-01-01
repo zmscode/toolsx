@@ -105,3 +105,10 @@ test "ofProject shows the files of the project, and its functions with no body" 
 
     try testing.expectEqualSlices(bool, &.{ true, false, false, false, true, false, false }, shown);
 }
+
+test "compilerOfRun takes the flag, then the variable" {
+    try testing.expectEqualStrings("flag", callgraph.compilerOfRun("flag", "variable").?);
+    try testing.expectEqualStrings("variable", callgraph.compilerOfRun(null, "variable").?);
+    try testing.expectEqual(null, callgraph.compilerOfRun(null, ""));
+    try testing.expectEqual(null, callgraph.compilerOfRun(null, null));
+}

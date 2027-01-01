@@ -156,3 +156,45 @@ test "parse rejects AIR that is not complete" {
     try testing.expectError(error.Truncated, air.parse(gpa, "# Source: root:a.zig:1\n# Begin Value: a.x:\n1\n"));
     try testing.expectError(error.BadSource, air.parse(gpa, "# Source: a.zig\n# Begin Value: a.x:\n"));
 }
+
+/// Blocks with each mark that the reader looks for, also inside a string.
+const sample = function("a.main", "13", call("a.run") ++
+    "  %2 = store_safe(&root/a.table, <*const u8, \"(function 'root/a.no') # End &root/a.no\">)\n") ++
+    function("a.run", "0", call("a.sort__func_1")) ++
+    "# Source: root:a.zig:4\n# Begin Value: a.table:\n  &root/a.main\n# End Value: a.table\n";
+
+/// Any text gives an error or a graph whose edges have both ends.
+fn expectSound(text: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const program = air.parse(arena.allocator(), text) catch return;
+    for (program.edges) |edge| {
+        try testing.expect(@backingInt(edge.from) < program.nodes.len);
+        try testing.expect(@backingInt(edge.to) < program.nodes.len);
+    }
+}
+
+test "parse takes text that is cut or changed" {
+    for (0..sample.len + 1) |end| {
+        try expectSound(sample[0..end]);
+        try expectSound(sample[end..]);
+    }
+    const marks = [_][]const u8{ "\"", "\\", "(function '", "')", "&", "/", ":", "\n", "# End ", "# Source: " };
+    var random: std.Random.DefaultPrng = .init(testing.random_seed);
+    var buffer: [sample.len + 16]u8 = undefined;
+    for (0..2000) |_| {
+        const at = random.random().uintLessThan(usize, sample.len);
+        const mark = marks[random.random().uintLessThan(usize, marks.len)];
+        const text = try std.fmt.bufPrint(&buffer, "{s}{s}{s}", .{ sample[0..at], mark, sample[at..] });
+        try expectSound(text);
+    }
+}
+
+test "fuzz the reader of AIR" {
+    try testing.fuzz({}, fuzzParse, .{ .corpus = &.{sample} });
+}
+
+fn fuzzParse(_: void, smith: *testing.Smith) !void {
+    var buffer: [1024]u8 = undefined;
+    try expectSound(buffer[0..smith.slice(&buffer)]);
+}

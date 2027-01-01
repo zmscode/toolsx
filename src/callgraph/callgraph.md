@@ -16,10 +16,24 @@ toolsx callgraph --format=dot --callees=main.main --depth=3 > calls.dot
 The release compiler of Zig cannot write the calls. `callgraph` needs a Zig
 compiler with [zig.patch](zig.patch), which has the same version as your `zig`.
 The patch makes `--verbose-air` write the analysed code of each function. Build
-that compiler with debug extensions. It needs no LLVM.
+that compiler with [build-compiler.sh](build-compiler.sh), from the `toolsx`
+source:
 
-Give its path with `--compiler=<path>`, or in `toolsx.zon`. A path there cannot
-start with `~`.
+```bash
+sh src/callgraph/build-compiler.sh
+export TOOLSX_ZIG_AIR=~/.local/zig-air/zig
+```
+
+The script downloads the source of Zig, applies the patch and builds. It takes
+some minutes and about 4 GB of memory. Give it a directory to put the compiler
+in a different place.
+
+`callgraph` takes the compiler from the first of these:
+
+1. `--compiler=<path>`.
+2. The environment variable `TOOLSX_ZIG_AIR`.
+3. `.tools.callgraph.compiler_path` in `toolsx.zon`. A path there cannot start
+   with `~`. It is often wrong on a different computer.
 
 After you build a compiler, check that `callgraph` can read it. Run this in the
 `toolsx` source:
@@ -34,7 +48,7 @@ Give at most one.
 
 | Option                | What it shows                                      |
 | --------------------- | -------------------------------------------------- |
-| (none)                | The count of functions, calls and recursive groups |
+| (none)                | The counts, and the functions with the most callers |
 | `--callers=<name>`    | The functions that call this one                   |
 | `--callees=<name>`    | The functions that this one calls                  |
 | `--path=<from>,<to>`  | The shortest chain from one function to the other  |
@@ -43,6 +57,7 @@ Give at most one.
 
 A name is the whole name of a function, or its last parts, such as
 `Parser.hex`. When more than one function ends with it, the tool lists them.
+For a name that no function has, it lists near names.
 
 | Option          | What it does                                                   |
 | --------------- | -------------------------------------------------------------- |

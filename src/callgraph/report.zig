@@ -158,6 +158,7 @@ pub fn findOne(report: Report, name: []const u8) WriteError!?NodeIndex {
     if (found.len == 0) {
         try style.print(problems, .failure, "error:", .{});
         try writer.print(" the graph has no function named {s}\n", .{name});
+        try writeNear(report, problems, name);
     } else {
         try style.print(problems, .failure, "error:", .{});
         try writer.print(" {s} can be each of these. Give more of the name:\n", .{name});
@@ -167,6 +168,59 @@ pub fn findOne(report: Report, name: []const u8) WriteError!?NodeIndex {
     }
 
     return null;
+}
+
+/// The most names that `writeNear` and the summary list.
+const listed_max = 5;
+/// The longest last part of a name that `isNear` compares.
+const near_len_max = 64;
+
+/// Lists the functions whose names are close to one that the graph does not have.
+fn writeNear(report: Report, terminal: Io.Terminal, name: []const u8) WriteError!void {
+    var listing = report;
+    listing.terminal = terminal;
+    var count: usize = 0;
+    for (report.program.nodes, 0..) |node, index| {
+        if (count == listed_max) break;
+        if (node.kind != .function or !isNear(lastPart(shortName(node)), lastPart(name))) continue;
+        if (count == 0) try terminal.writer.writeAll("Near names:\n");
+        try writeNode(listing, @fromBackingInt(@intCast(index)), 1, "");
+        count += 1;
+    }
+}
+
+fn lastPart(name: []const u8) []const u8 {
+    const dot = std.mem.findScalarLast(u8, name, '.') orelse return name;
+
+    return name[dot + 1 ..];
+}
+
+/// True when one name has the other in it, or a few changed letters make them the
+/// same. Case does not count.
+fn isNear(a: []const u8, b: []const u8) bool {
+    if (a.len == 0 or b.len == 0 or a.len > near_len_max or b.len > near_len_max) return false;
+    const short, const long = if (a.len < b.len) .{ a, b } else .{ b, a };
+    // A very short name is part of too many others.
+    if (short.len >= 3 and std.ascii.findIgnoreCase(long, short) != null) return true;
+
+    return distance(a, b) <= @max(1, short.len / 3);
+}
+
+/// The number of letters to add, remove or change to make `a` into `b`.
+fn distance(a: []const u8, b: []const u8) usize {
+    var row: [near_len_max + 1]usize = undefined;
+    for (row[0 .. b.len + 1], 0..) |*cell, index| cell.* = index;
+    for (a, 1..) |from, line| {
+        var diagonal = row[0];
+        row[0] = line;
+        for (b, 1..) |to, column| {
+            const change = diagonal + @intFromBool(std.ascii.toLower(from) != std.ascii.toLower(to));
+            diagonal = row[column];
+            row[column] = @min(change, row[column] + 1, row[column - 1] + 1);
+        }
+    }
+
+    return row[b.len];
 }
 
 /// A line for a node: its name, its place and a note.
@@ -332,6 +386,48 @@ fn writeSummary(report: Report) WriteError!void {
     , .{ function_count, files.count(), report.program.edges.len, indirect_count, groups.shown.len });
     if (groups.allowed_count > 0) {
         try report.terminal.writer.print("allowed recursive groups: {d}\n", .{groups.allowed_count});
+    }
+    try writeMostCalled(report);
+}
+
+/// A function and the number of others that use it.
+const Called = struct {
+    node: NodeIndex,
+    caller_count: usize,
+
+    fn isMore(_: void, a: Called, b: Called) bool {
+        if (a.caller_count != b.caller_count) return a.caller_count > b.caller_count;
+
+        return @backingInt(a.node) < @backingInt(b.node);
+    }
+};
+
+/// The functions with the most callers, where a change has the widest effect. A
+/// function with one caller is not in the list.
+fn writeMostCalled(report: Report) WriteError!void {
+    const back = try reversed(report);
+    var called: std.ArrayList(Called) = .empty;
+    for (report.program.nodes, 0..) |node, index| {
+        if (node.kind != .function) continue;
+        const node_index: NodeIndex = @fromBackingInt(@intCast(index));
+        // Two kinds of edge can come from one caller.
+        var callers: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty;
+        for (back.linksOf(node_index)) |link| {
+            if (link.node != node_index) try callers.put(report.arena, link.node, {});
+        }
+        if (callers.count() > 1) {
+            try called.append(report.arena, .{ .node = node_index, .caller_count = callers.count() });
+        }
+    }
+    if (called.items.len == 0) return;
+    std.mem.sort(Called, called.items, {}, Called.isMore);
+
+    try style.print(report.terminal, .heading, "most callers:", .{});
+    try report.terminal.writer.writeByte('\n');
+    for (called.items[0..@min(listed_max, called.items.len)]) |found| {
+        var buffer: [32]u8 = undefined;
+        const note = std.fmt.bufPrint(&buffer, "{d} callers", .{found.caller_count}) catch unreachable; // 32 bytes hold it.
+        try writeNode(report, found.node, 1, note);
     }
 }
 
