@@ -30,7 +30,7 @@
 
 ### mutate
 
-- [ ]
+- [ ] make `toolsx mutate` faster. The findings and the plan are in [mutate-speed.md](mutate-speed.md)
 
 ### fuzz
 
