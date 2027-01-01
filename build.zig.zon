@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .stdx = .{
-            .url = "git+https://github.com/zmscode/stdx#43d148674dc88dcda064c32299fc7d899129a881",
-            .hash = "stdx-0.1.0-QQSH-JvoIACcz9OpCAJhVscxNCqhaq1BB1NkS5eM8YsQ",
+            .url = "git+https://github.com/zmscode/stdx#05c6689db6ab64ea9ac0159b6e6d9b88badd86ad",
+            .hash = "stdx-0.1.0-QQSH-P0kKABuGXNjzW0LoGIfzIGUWcb8lre-H3KCjCFw",
         },
     },
     .paths = .{
