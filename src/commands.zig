@@ -5,6 +5,12 @@ const Io = std.Io;
 const flags = @import("stdx").flags;
 const shell = @import("stdx").shell;
 const bench_tool = @import("bench/bench.zig");
+const callgraph_air = @import("callgraph/air.zig");
+const callgraph_formats = @import("callgraph/formats.zig");
+const callgraph_report = @import("callgraph/report.zig");
+const callgraph_tool = @import("callgraph/callgraph.zig");
+const callgraph_unused = @import("callgraph/unused.zig");
+const graph = @import("callgraph/graph.zig");
 const config_file = @import("config.zig");
 const BenchConfig = @import("bench/config.zig").Config;
 const docs_tool = @import("docs/docs.zig");
@@ -252,6 +258,185 @@ fn configTargets(context: Context, settings: BenchConfig) ![]const bench_tool.Ta
     return targets;
 }
 
+/// The flags of `toolsx callgraph`.
+const CallgraphFlags = struct {
+    /// The functions that call this one.
+    callers: ?[]const u8 = null,
+    /// The functions that this one calls.
+    callees: ?[]const u8 = null,
+    /// The shortest chain between two functions, as `from,to`.
+    path: ?[]const u8 = null,
+    /// Each group of recursive functions.
+    cycles: bool = false,
+    /// The functions that no build compiles.
+    unused: bool = false,
+    /// How far `--callers` and `--callees` go.
+    depth: u32 = 1,
+    /// Also shows std and the dependencies.
+    external: bool = false,
+    /// `text`, `json` or `dot`.
+    format: callgraph_formats.Format = .text,
+    /// One `zig build` step to read, instead of `install` and the test step.
+    step: ?[]const u8 = null,
+    /// The compiler with the patch, instead of the one in `toolsx.zon`.
+    compiler: ?[]const u8 = null,
+
+    pub const about = "Builds the project with a patched compiler and answers who calls what. " ++
+        "Give a function by its name or by its last parts, such as a.run. " ++
+        "Arguments after `--` go to `zig build`.";
+};
+
+/// The question of the flags, without `--unused`. Null when they ask more than
+/// one, or `--path` is not two names.
+fn callgraphQuery(parsed: CallgraphFlags) ?callgraph_report.Query {
+    const asked = [_]bool{
+        parsed.callers != null, parsed.callees != null, parsed.path != null, parsed.cycles, parsed.unused,
+    };
+    if (std.mem.countScalar(bool, &asked, true) > 1) return null;
+    if (parsed.callers) |name| return .{ .callers = name };
+    if (parsed.callees) |name| return .{ .callees = name };
+    if (parsed.cycles) return .cycles;
+    const ends = parsed.path orelse return .summary;
+    const from, const to = std.mem.cutScalar(u8, ends, ',') orelse return null;
+
+    return .{ .path = .{ .from = from, .to = to } };
+}
+
+/// `toolsx callgraph`.
+pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
+    const split = splitAtDashes(args);
+    const parsed = parseFlags(CallgraphFlags, context, "toolsx callgraph", split.own);
+    const arena = context.init.arena.allocator();
+    const io = context.init.io;
+    const config = try loadConfig(context);
+    const query = callgraphQuery(parsed) orelse {
+        std.log.err("give one of --callers, --callees, --cycles, --unused or --path=<from>,<to>", .{});
+
+        return 2;
+    };
+    if (parsed.unused and parsed.format == .dot) {
+        std.log.err("the unused functions are not a graph. Use --format=text or json", .{});
+
+        return 2;
+    }
+    const given: ?[]const u8 = if (parsed.compiler) |path|
+        try project.fromStart(arena, io, context.from, path)
+    else
+        config.tools.callgraph.compiler_path;
+    const compiler = given orelse {
+        std.log.err("give the patched compiler with --compiler=<path>, or set " ++
+            ".tools.callgraph.compiler_path in {s}. See docs/callgraph-plan.md of toolsx.", .{config_file.file_name});
+
+        return 2;
+    };
+    const steps: []const []const u8 = if (parsed.step) |step|
+        try arena.dupe([]const u8, &.{step})
+    else
+        try arena.dupe([]const u8, &.{ "install", config.project.test_step_name });
+    const progress = std.Progress.start(io, .{ .root_name = "callgraph" });
+    const collected = callgraph_tool.collect(arena, io, .{
+        .zig = context.zig,
+        .compiler = compiler,
+        .steps = steps,
+        .extra = split.build,
+        .progress = progress,
+    });
+    // The line of the progress must be gone before the answer.
+    progress.end();
+
+    var buffer: [4096]u8 = undefined;
+    var writer = Io.File.stdout().writerStreaming(io, &buffer);
+    const terminal: Io.Terminal = .{ .writer = &writer.interface, .mode = context.color.out };
+    var error_buffer: [4096]u8 = undefined;
+    var error_writer = Io.File.stderr().writerStreaming(io, &error_buffer);
+    const problems: Io.Terminal = .{ .writer = &error_writer.interface, .mode = context.color.err };
+    const found = try collected;
+    if (parsed.format == .text) try callgraph_report.writeIncomplete(terminal, found.failed_steps);
+    const code = if (parsed.unused)
+        try answerUnused(context, terminal, found, parsed.format, steps)
+    else
+        try answerQuery(context, terminal, problems, found, query, parsed);
+    try writer.interface.flush();
+    try error_writer.interface.flush();
+
+    // An answer that can miss functions is not a pass.
+    return if (code == 0 and found.failed_steps.len > 0) 1 else code;
+}
+
+fn answerUnused(
+    context: Context,
+    terminal: Io.Terminal,
+    collected: callgraph_tool.Collected,
+    format: callgraph_formats.Format,
+    steps: []const []const u8,
+) !u8 {
+    const found = try findUnused(context, collected.program);
+    switch (format) {
+        .text => try callgraph_report.writeUnused(terminal, found, steps),
+        .json => try callgraph_formats.writeUnused(terminal.writer, found, steps, collected.failed_steps),
+        .dot => unreachable,
+    }
+
+    return 0;
+}
+
+fn answerQuery(
+    context: Context,
+    terminal: Io.Terminal,
+    /// Where to say why there is no answer.
+    problems: Io.Terminal,
+    collected: callgraph_tool.Collected,
+    query: callgraph_report.Query,
+    parsed: CallgraphFlags,
+) !u8 {
+    const program = collected.program;
+    const arena = context.init.arena.allocator();
+    const config = try loadConfig(context);
+    const shown = if (parsed.external)
+        try allOf(arena, program.nodes.len)
+    else
+        try callgraph_tool.ofProject(arena, program, config.project.excluded_paths);
+    const viewed = try graph.view(arena, program, shown);
+    const options: callgraph_report.Options = .{
+        .depth = parsed.depth,
+        .allowed_cycles = config.tools.callgraph.allowed_cycles,
+        .problems = problems,
+        .failed_steps = collected.failed_steps,
+    };
+    if (parsed.format != .text) {
+        return callgraph_formats.write(arena, terminal, viewed, query, options, parsed.format);
+    }
+    const code = try callgraph_report.write(arena, terminal, viewed, query, options);
+    if (query == .summary) {
+        const found = try findUnused(context, program);
+        try terminal.writer.print("unused functions: {d}. See --unused.\n", .{found.unused.len});
+    }
+
+    return code;
+}
+
+fn findUnused(context: Context, program: callgraph_air.Program) !callgraph_unused.Result {
+    const arena = context.init.arena.allocator();
+    const config = try loadConfig(context);
+    const entries = try lint_tool.sourceEntries(arena, context.init.io, try sourceEntries(context));
+    const files = try callgraph_tool.readSources(arena, context.init.io, entries, config.project.excluded_paths);
+    const found = callgraph_unused.find(arena, files, program) catch |err| {
+        if (err == error.OutOfMemory) return err;
+        std.log.err("a source file does not parse. See `toolsx lint`.", .{});
+
+        return error.Reported;
+    };
+
+    return callgraph_unused.without(arena, found, config.tools.callgraph.extra_roots);
+}
+
+fn allOf(arena: std.mem.Allocator, count: usize) ![]const bool {
+    const shown = try arena.alloc(bool, count);
+    @memset(shown, true);
+
+    return shown;
+}
+
 /// The flags of `toolsx tests`.
 const TestsFlags = struct {
     /// The `zig build` step that runs the tests, instead of the one in `toolsx.zon`.
@@ -296,7 +481,7 @@ pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8)
     if (context.color.err != .no_color) try args.appendSlice(arena, &.{ "--color", "on" });
     try args.appendSlice(arena, extra);
 
-    return zig_build.run(arena, context.init.gpa, io, context.zig, step, args.items);
+    return zig_build.run(arena, context.init.gpa, io, context.zig, step, args.items, .tests);
 }
 
 /// Writes the tests that never run in the programs of `built`. Returns true when

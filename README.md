@@ -30,6 +30,7 @@ toolsx check
 | `toolsx mutate` | Runs [mutation tests](src/mutate/mutate.md)                                        |
 | `toolsx docs`   | Builds the API pages, serves them and opens them                                   |
 | `toolsx bench`  | [Times programs](src/bench/bench.md) and compares them                             |
+| `toolsx callgraph` | [Shows who calls what](src/callgraph/callgraph.md), recursion and unused functions |
 | `toolsx init`   | Makes [`toolsx.zon`](#toolsxzon)                                                   |
 
 `toolsx <command> --help` shows the options of a command.
@@ -50,6 +51,7 @@ directory. A path that you give is relative to where you are.
 | `mutate` | A root file, such as `src/root.zig` |
 | `docs`   | A root file                         |
 | `bench`  | Nothing                             |
+| `callgraph` | A [patched Zig compiler](src/callgraph/callgraph.md#the-compiler) |
 | `init`   | A `build.zig` and a `build.zig.zon` |
 
 - `check` skips `tests` when there is no `build.zig`. It fails when you name `tests`.
@@ -94,7 +96,8 @@ adds to this list.
 `.tools` holds a section for each tool: `.check`, `.lint` (see the
 [rules](src/lint/lint.md#config-file)), `.mutate` (see the
 [mutation settings](src/mutate/mutate.md#config-file)), `.docs` and `.bench` (see
-[bench](src/bench/bench.md#config-file)).
+[bench](src/bench/bench.md#config-file)) and `.callgraph` (see
+[callgraph](src/callgraph/callgraph.md#config-file)).
 
 In `check`, `lint` and `mutate` use their own section, which is
 `.same_as_standalone`. An `.override` replaces only the settings that it gives.

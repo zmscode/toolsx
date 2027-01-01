@@ -1,0 +1,157 @@
+Patch for Zig 0.17.1, for `toolsx callgraph`. It changes what --verbose-air writes:
+
+- A function value or reference has its module and full name.
+- Each function has a line "# Source: <module>:<file>:<line>" (line from 0).
+- Each container-level value has a "# Begin Value:" block.
+- Large and deep values are not shortened.
+
+The output also has a buffer, without which most of the time of a compile is
+system calls.
+
+See docs/callgraph-plan.md. Apply in the Zig source: patch -p1 < zig.patch
+
+diff -ru a/src/Value.zig b/src/Value.zig
+--- a/src/Value.zig	2027-01-01 15:52:14
++++ b/src/Value.zig	2027-01-01 15:52:14
+@@ -39,7 +39,7 @@
+         .val = val,
+         .zcu = zcu,
+         .opt_sema = null,
+-        .depth = 3,
++        .depth = 64,
+     } };
+ }
+ 
+@@ -48,7 +48,7 @@
+         .val = val,
+         .zcu = sema.pt.zcu,
+         .opt_sema = sema,
+-        .depth = 3,
++        .depth = 64,
+     } };
+ }
+ 
+diff -ru a/src/Zcu/PerThread.zig b/src/Zcu/PerThread.zig
+--- a/src/Zcu/PerThread.zig	2027-01-01 15:52:14
++++ b/src/Zcu/PerThread.zig	2027-01-01 15:52:14
+@@ -1920,6 +1920,24 @@
+         .value = nav_val.toIntern(),
+     });
+ 
++    if (build_options.enable_debug_extensions and comp.verbose_air) p: {
++        if (nav_val.typeOf(zcu).toIntern() == .type_type) break :p;
++        switch (ip.indexToKey(nav_val.toIntern())) {
++            .func => |func| if (func.owner_nav == nav_id) break :p,
++            else => {},
++        }
++        // Without a buffer, each small print is one system call.
++        var buffer: [64 * 1024]u8 = undefined;
++        const stderr = try io.lockStderr(&buffer, null);
++        defer io.unlockStderr();
++        printVerboseValue(pt, nav_id, nav_val, &stderr.file_writer.interface) catch |err| switch (err) {
++            error.WriteFailed => switch (stderr.file_writer.err.?) {
++                error.Canceled => |e| return e,
++                else => break :p,
++            },
++        };
++    }
++
+     if (zir_decl.linkage == .@"export") {
+         const export_src = block.src(.{ .token_offset = @fromBackingInt(@intCast(@intFromBool(zir_decl.is_pub))) });
+         const name_slice = zir.nullTerminatedString(zir_decl.name);
+@@ -4542,9 +4560,10 @@
+ 
+     if (build_options.enable_debug_extensions and comp.verbose_air) p: {
+         const io = comp.io;
+-        const stderr = try io.lockStderr(&.{}, null);
++        var buffer: [64 * 1024]u8 = undefined;
++        const stderr = try io.lockStderr(&buffer, null);
+         defer io.unlockStderr();
+-        printVerboseAir(pt, liveness, fqn, air, &stderr.file_writer.interface) catch |err| switch (err) {
++        printVerboseAir(pt, liveness, fqn, func_index, air, &stderr.file_writer.interface) catch |err| switch (err) {
+             error.WriteFailed => switch (stderr.file_writer.err.?) {
+                 error.Canceled => |e| return e,
+                 else => break :p,
+@@ -4582,15 +4601,34 @@
+     return codegen.generateFunction(lf, pt, func_index, air, &liveness);
+ }
+ 
++/// `# Source: <module>:<file>:<line>`, with the line from 0.
++fn printSource(pt: Zcu.PerThread, nav: InternPool.Nav.Index, w: *Io.Writer) Io.Writer.Error!void {
++    const zcu = pt.zcu;
++    const file = zcu.navFileScope(nav);
++    try w.print("# Source: {s}:{s}:{d}\n", .{ file.mod.?.fully_qualified_name, file.sub_file_path, zcu.navSrcLine(nav) });
++}
++
++/// The value of a container-level declaration, so that a reader sees the
++/// functions in a table.
++fn printVerboseValue(pt: Zcu.PerThread, nav: InternPool.Nav.Index, val: Value, w: *Io.Writer) Io.Writer.Error!void {
++    const zcu = pt.zcu;
++    const ip = &zcu.intern_pool;
++    try printSource(pt, nav, w);
++    try w.print("# Begin Value: {f}:\n{f}\n# End Value\n\n", .{ ip.getNav(nav).fqn.fmt(ip), val.fmtValue(zcu) });
++}
++
+ fn printVerboseAir(
+     pt: Zcu.PerThread,
+     liveness: ?Air.Liveness,
+     fqn: InternPool.NullTerminatedString,
++    air_func: InternPool.Index,
+     air: *const Air,
+     w: *Io.Writer,
+ ) Io.Writer.Error!void {
+     const zcu = pt.zcu;
+     const ip = &zcu.intern_pool;
++    const nav = zcu.funcInfo(air_func).owner_nav;
++    try printSource(pt, nav, w);
+     try w.print("# Begin Function AIR: {f}:\n", .{fqn.fmt(ip)});
+     try air.write(w, zcu, liveness);
+     try w.print("# End Function AIR: {f}\n\n", .{fqn.fmt(ip)});
+diff -ru a/src/print_value.zig b/src/print_value.zig
+--- a/src/print_value.zig	2027-01-01 15:52:14
++++ b/src/print_value.zig	2027-01-01 15:52:14
+@@ -12,7 +12,7 @@
+ const Writer = std.Io.Writer;
+ const assert = std.debug.assert;
+ 
+-const max_aggregate_items = 100;
++const max_aggregate_items = std.math.maxInt(u32);
+ const max_string_len = 256;
+ 
+ pub const FormatContext = struct {
+@@ -38,6 +38,13 @@
+     };
+ }
+ 
++/// The module and the fully qualified name: `std/debug.print`.
++pub fn printNavName(writer: *Writer, zcu: *Zcu, nav: @import("InternPool.zig").Nav.Index) Writer.Error!void {
++    const ip = &zcu.intern_pool;
++    const mod = zcu.navFileScope(nav).mod.?;
++    try writer.print("{s}/{f}", .{ mod.fully_qualified_name, ip.getNav(nav).fqn.fmt(ip) });
++}
++
+ pub fn print(
+     val: Value,
+     writer: *Writer,
+@@ -76,7 +83,11 @@
+             => try writer.writeAll(@tagName(simple_value)),
+         },
+         .@"extern" => |e| try writer.print("(extern '{f}')", .{e.name.fmt(ip)}),
+-        .func => |func| try writer.print("(function '{f}')", .{ip.getNav(func.owner_nav).name.fmt(ip)}),
++        .func => |func| {
++            try writer.writeAll("(function '");
++            try printNavName(writer, zcu, func.owner_nav);
++            try writer.writeAll("')");
++        },
+         .int => |int| switch (int.storage) {
+             inline .u64, .i64 => |x| try writer.print("{d}", .{x}),
+             .big_int => |x| try writer.print("{d}", .{x}),
+@@ -479,7 +490,7 @@
+             .int => |int| {
+                 try writer.print("@as({f}, @ptrFromInt(0x{x}))", .{ derivation.fmtType(zcu), int });
+             },
+-            .nav => |nav| try writer.print("{f}", .{ip.getNav(nav).fqn.fmt(ip)}),
++            .nav => |nav| try printNavName(writer, zcu, nav),
+             .uav, .comptime_field => |val| {
+                 try writer.print("@as({f}, ", .{derivation.elem_ty.fmt(zcu)});
+                 if (x.level == 0) {

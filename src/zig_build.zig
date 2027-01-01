@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const stdx = @import("stdx");
 
 /// The start of each line with a command.
 const verbose_prefix = "info(verbose): ";
@@ -20,12 +21,23 @@ pub const Command = struct {
     argv: []const []const u8,
 };
 
+/// Which compile commands `run` returns.
+pub const Programs = enum {
+    /// Only test programs.
+    tests,
+    /// Each compile command, also of the programs that build the project.
+    each,
+};
+
 /// What `zig build` did.
 pub const Result = struct {
-    /// The compile commands of the test programs.
+    /// The compile commands.
     commands: []const Command,
     /// True when `zig build` passed.
     passed: bool,
+    /// False when `build.zig` refused to run, for example for a wrong `-D`
+    /// option. Each other step then fails in the same way.
+    configured: bool = true,
 };
 
 /// One module of a compile command.
@@ -47,7 +59,7 @@ pub const Word = struct {
 };
 
 /// Runs `zig build <step>`, writes its output without the commands, and returns
-/// the compile commands of the test programs.
+/// the compile commands.
 pub fn run(
     /// Memory for the result.
     arena: Allocator,
@@ -61,25 +73,55 @@ pub fn run(
     step: []const u8,
     /// More arguments for `zig build`.
     extra: []const [:0]const u8,
+    /// The commands to return.
+    programs: Programs,
+) !Result {
+    return runWithin(arena, gpa, io, zig, step, extra, programs, null);
+}
+
+/// As `run`, but stops `zig build` and the programs that it started when they
+/// pass `time_max`. Then it returns `error.TimedOut`.
+pub fn runWithin(
+    /// Memory for the result.
+    arena: Allocator,
+    /// Memory for the output of `zig build`.
+    gpa: Allocator,
+    /// The system interface.
+    io: Io,
+    /// The compiler.
+    zig: []const u8,
+    /// The step, such as `test`.
+    step: []const u8,
+    /// More arguments for `zig build`.
+    extra: []const [:0]const u8,
+    /// The commands to return.
+    programs: Programs,
+    /// The longest time. Null sets no limit.
+    time_max: ?Io.Duration,
 ) !Result {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(arena, &.{ zig, "build", step, "--verbose" });
     for (extra) |arg| try argv.append(arena, arg);
 
-    const output = try std.process.run(gpa, io, .{ .argv = argv.items });
-    defer gpa.free(output.stdout);
-    defer gpa.free(output.stderr);
-    try Io.File.stdout().writeStreamingAll(io, output.stdout);
+    var output = try stdx.os.run(gpa, io, argv.items, .{
+        .timeout = time_max,
+        .capture_size_max = .gib(1),
+    });
+    defer output.deinit(gpa);
+    // With `.each`, the output of the tool is only its answer, so a build that
+    // passes says nothing.
+    const quiet = programs == .each and output.ok();
+    if (!quiet) try Io.File.stdout().writeStreamingAll(io, output.stdout);
+    const commands = try readCommands(arena, io, output.stderr, programs, quiet);
+    if (output.status == .timed_out) return error.TimedOut;
+    const configured = std.mem.find(u8, output.stderr, "configure command exited") == null;
 
-    return .{
-        .commands = try readCommands(arena, io, output.stderr),
-        .passed = output.term == .exited and output.term.exited == 0,
-    };
+    return .{ .commands = commands, .passed = output.ok(), .configured = configured };
 }
 
-/// Reads the test commands in the error output of `zig build`, and writes each
-/// other line.
-fn readCommands(arena: Allocator, io: Io, output: []const u8) ![]const Command {
+/// Reads the compile commands in the error output of `zig build`, and writes
+/// each other line, unless `quiet`.
+fn readCommands(arena: Allocator, io: Io, output: []const u8, programs: Programs, quiet: bool) ![]const Command {
     var commands: std.ArrayList(Command) = .empty;
     var lines = std.mem.splitScalar(u8, output, '\n');
 
@@ -87,13 +129,17 @@ fn readCommands(arena: Allocator, io: Io, output: []const u8) ![]const Command {
         const plain = try withoutColour(arena, line);
         if (!std.mem.startsWith(u8, plain, verbose_prefix)) {
             // The text after the last newline is empty.
-            if (lines.peek() == null and line.len == 0) continue;
+            if (quiet or (lines.peek() == null and line.len == 0)) continue;
             try Io.File.stderr().writeStreamingAll(io, line);
             try Io.File.stderr().writeStreamingAll(io, "\n");
             continue;
         }
         const command = try parseLine(arena, try arena.dupe(u8, plain)) orelse continue;
-        if (!isTestCompile(command.argv)) continue;
+        const wanted = switch (programs) {
+            .tests => isTestCompile(command.argv),
+            .each => isCompile(command.argv),
+        };
+        if (!wanted) continue;
         try commands.append(arena, try expandFiles(arena, io, command));
     }
 
@@ -239,6 +285,16 @@ fn isSetting(word: []const u8) bool {
     return true;
 }
 
+/// True for a command that compiles Zig: a test, or `zig build-exe`, `build-lib`
+/// or `build-obj`.
+pub fn isCompile(argv: []const []const u8) bool {
+    if (isTestCompile(argv)) return true;
+    if (argv.len < 2) return false;
+    if (!std.mem.startsWith(u8, std.fs.path.basename(argv[0]), "zig")) return false;
+
+    return isOneOf(argv[1], &.{ "build-exe", "build-lib", "build-obj" });
+}
+
 /// True for `zig test ..` and `zig test-obj ..`.
 pub fn isTestCompile(argv: []const []const u8) bool {
     if (argv.len < 2) return false;
@@ -250,8 +306,10 @@ pub fn isTestCompile(argv: []const []const u8) bool {
 /// Replaces each `@<file>` argument with the arguments in the file.
 fn expandFiles(arena: Allocator, io: Io, command: Command) !Command {
     var argv: std.ArrayList([]const u8) = .empty;
+    var previous: []const u8 = "";
     for (command.argv) |arg| {
-        const path = std.mem.cutPrefix(u8, arg, "@") orelse {
+        defer previous = arg;
+        const path = argsFile(previous, arg) orelse {
             try argv.append(arena, arg);
             continue;
         };
@@ -261,6 +319,15 @@ fn expandFiles(arena: Allocator, io: Io, command: Command) !Command {
     }
 
     return .{ .cwd = command.cwd, .argv = argv.items };
+}
+
+/// The file of an `@<file>` argument, which holds more arguments. Null for each
+/// other argument. `previous` is the argument before it.
+pub fn argsFile(previous: []const u8, arg: []const u8) ?[]const u8 {
+    // The build system has modules such as `@build`.
+    if (std.mem.eql(u8, previous, "--dep")) return null;
+
+    return std.mem.cutPrefix(u8, arg, "@");
 }
 
 /// A path of a command, relative to the project directory.

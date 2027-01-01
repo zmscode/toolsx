@@ -9,6 +9,7 @@ const lint = @import("lint/lint.zig");
 const mutate = @import("mutate/config.zig");
 const docs = @import("docs/config.zig");
 const bench = @import("bench/config.zig");
+const callgraph = @import("callgraph/config.zig");
 const project = @import("project.zig");
 
 /// The name of the config file, in the directory of the project.
@@ -64,6 +65,7 @@ pub const Config = struct {
         mutate: mutate.Config = .{},
         docs: docs.Config = .{},
         bench: bench.Config = .{},
+        callgraph: callgraph.Config = .{},
     } = .{},
 
     /// The settings of `lint` for this caller.
@@ -180,6 +182,15 @@ pub const template =
     \\            // Each one is a name and the words of a command, such as
     \\            //     .{ .name = "help", .argv = .{ "zig", "help" } },
     \\            // .benchmarks = .{},
+    \\        },
+    \\
+    \\        .callgraph = .{
+    \\            // The compiler with `zig.patch`, which writes AIR. null means none.
+    \\            // .compiler_path = null,
+    \\            // Functions that `--unused` must not list, such as "src/a.zig:run".
+    \\            // .extra_roots = .{},
+    \\            // Functions that are recursive on purpose.
+    \\            // .allowed_cycles = .{},
     \\        },
     \\
     \\        .docs = .{

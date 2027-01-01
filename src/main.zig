@@ -21,6 +21,7 @@ const usage =
     \\  mutate [root.zig]  run mutation tests
     \\  bench [command...] run programs many times and show their times
     \\  docs [root.zig]    build the API pages, serve them and open them
+    \\  callgraph          show who calls what, and what is recursive
     \\  init               make toolsx.zon with each setting
     \\
     \\options:
@@ -35,7 +36,7 @@ const usage =
     \\
 ;
 
-const Command = enum { check, lint, tests, mutate, bench, docs, init, help };
+const Command = enum { check, lint, tests, mutate, bench, docs, callgraph, init, help };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -97,6 +98,7 @@ fn run(context: commands.Context, command: Command, args: []const [:0]const u8) 
         .mutate => return commands.mutate(context, args, .standalone, null),
         .bench => return commands.bench(context, args),
         .docs => return commands.docs(context, args),
+        .callgraph => return commands.callgraph(context, args),
         .init => return commands.initConfig(context, args),
         .help => try style.writeUsage(context.init.io, .stdout(), context.color.out, usage),
     }
@@ -112,6 +114,12 @@ fn parseCommand(text: []const u8) ?Command {
 
 test {
     _ = @import("bench/bench.zig");
+    _ = @import("callgraph/air.zig");
+    _ = @import("callgraph/callgraph.zig");
+    _ = @import("callgraph/formats.zig");
+    _ = @import("callgraph/graph.zig");
+    _ = @import("callgraph/report.zig");
+    _ = @import("callgraph/unused.zig");
     _ = @import("check.zig");
     _ = @import("style.zig");
     _ = @import("commands.zig");

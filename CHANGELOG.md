@@ -5,6 +5,8 @@
 ### Added
 
 - `docs/ideas.md`, the list of ideas.
+- `toolsx callgraph`, which shows who calls what, recursive groups and functions
+  that no build compiles. It needs a Zig compiler with `src/callgraph/zig.patch`.
 - `toolsx bench`, which runs commands many times, shows their times and compares
   them.
 - `toolsx`, one command line program for the tools that were in `stdx`: `check`,

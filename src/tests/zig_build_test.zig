@@ -108,3 +108,16 @@ test "reads a command line that zig coloured" {
     const command = (try zig_build.parseLine(arena, plain)).?;
     try testing.expectEqualStrings("-Mroot=a.zig", command.argv[2]);
 }
+
+test "argsFile takes an @ argument, but not the name of a module" {
+    try testing.expectEqualStrings("args.txt", zig_build.argsFile("test", "@args.txt").?);
+    try testing.expectEqual(null, zig_build.argsFile("--dep", "@build"));
+    try testing.expectEqual(null, zig_build.argsFile("test", "-M@build=build.zig"));
+}
+
+test "isCompile takes each command that compiles Zig" {
+    try testing.expect(zig_build.isCompile(&.{ "/usr/bin/zig", "build-exe" }));
+    try testing.expect(zig_build.isCompile(&.{ "zig", "test" }));
+    try testing.expect(!zig_build.isCompile(&.{ "zig", "fmt" }));
+    try testing.expect(!zig_build.isCompile(&.{ "install", "-C" }));
+}

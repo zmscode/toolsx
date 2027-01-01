@@ -84,7 +84,7 @@ test "writeTemplate makes a file and does not replace one" {
     const dir = tmp_dir.dir;
 
     try config.writeTemplate(testing.io, dir);
-    var buffer: [4096]u8 = undefined;
+    var buffer: [8192]u8 = undefined;
     try testing.expectEqualStrings(config.template, try dir.readFile(testing.io, config.file_name, &buffer));
     try testing.expectError(error.PathAlreadyExists, config.writeTemplate(testing.io, dir));
 }

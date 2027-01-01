@@ -552,7 +552,14 @@ fn collectPaths(
 
 /// The entries of a package's `.paths` that can hold Zig source. An empty entry is
 /// the whole package.
-fn sourceEntries(arena: Allocator, io: std.Io, entries: []const []const u8) ![]const []const u8 {
+pub fn sourceEntries(
+    /// Owns the result.
+    arena: Allocator,
+    /// Looks at each entry.
+    io: std.Io,
+    /// The `.paths` of the manifest.
+    entries: []const []const u8,
+) ![]const []const u8 {
     var found: std.ArrayList([]const u8) = .empty;
 
     for (entries) |entry| {
