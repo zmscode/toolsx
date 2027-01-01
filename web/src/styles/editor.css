@@ -1,0 +1,277 @@
+/* The editor beside the terminal, the small terminal at the pointer, and the zoom. */
+
+.reader-screen,
+.editor-body,
+.hover {
+	zoom: var(--zoom, 1);
+}
+
+/* With the editor open, the terminal is a tall sidebar at the left. */
+.desktop:has(.editor) {
+	--dock: clamp(340px, 30vw, 460px);
+	grid-template-columns: auto auto;
+	justify-content: center;
+	column-gap: 12px;
+}
+.desktop .ghostty-dock {
+	width: var(--dock);
+	height: calc(100vh - 24px);
+}
+.ghostty-dock .resize {
+	display: none;
+}
+.desktop .ghostty.editor {
+	width: min(1200px, 100vw - var(--dock) - 36px);
+	height: calc(100vh - 24px);
+	background: var(--canvas);
+	outline: none;
+	animation: editor-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.desktop .ghostty.editor:focus-within {
+	border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+@keyframes editor-in {
+	from {
+		opacity: 0;
+		translate: 40px 0;
+	}
+}
+
+.editor-body {
+	position: relative;
+	display: grid;
+	grid-template-columns: clamp(160px, 24%, 260px) minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	flex: 1;
+	min-height: 0;
+	border-top: 1px solid var(--line);
+	font-size: 13px;
+	line-height: 22px;
+}
+.editor-tree {
+	overflow: auto;
+	padding: 8px 0;
+	border-right: 1px solid var(--line);
+	background: var(--surface);
+}
+.editor-tree button {
+	display: flex;
+	gap: 7px;
+	width: 100%;
+	padding-right: 8px;
+	color: var(--muted);
+	white-space: nowrap;
+	cursor: pointer;
+}
+.editor-tree button i {
+	width: 8px;
+	font-style: normal;
+	color: var(--comment);
+}
+.editor-tree button:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+.editor-tree [aria-current] {
+	background: var(--hover);
+	color: var(--ink);
+	font-weight: 700;
+}
+.editor-tree input {
+	width: calc(100% - 16px);
+	margin: 0 8px 6px;
+	padding: 0 8px;
+	border: 1px solid var(--line);
+	background: var(--canvas);
+	color: var(--ink);
+	outline: none;
+}
+.editor-tree input:focus {
+	border-color: var(--accent);
+}
+.editor-tree button:focus-visible {
+	outline: 1px solid var(--accent);
+	outline-offset: -1px;
+}
+.editor-none {
+	padding: 4px 10px;
+	color: var(--comment);
+}
+.editor-help {
+	position: absolute;
+	right: 14px;
+	bottom: 34px;
+	padding: 8px 14px;
+	border: 1px solid var(--line);
+	border-radius: 8px !important;
+	background: var(--surface);
+}
+.editor-help div {
+	display: flex;
+	gap: 14px;
+}
+.editor-help dt {
+	width: 6ch;
+	color: var(--accent);
+	font-weight: 700;
+}
+.editor-help dd {
+	margin: 0;
+	color: var(--muted);
+}
+.editor-main {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+}
+.editor-tabs {
+	display: flex;
+	flex: none;
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+}
+.editor-tabs button {
+	padding: 4px 16px;
+	color: var(--comment);
+	cursor: pointer;
+}
+.editor-tabs [aria-selected="true"] {
+	background: var(--canvas);
+	color: var(--ink);
+	border-top: 2px solid var(--accent);
+}
+.editor .editor-buffer:focus-visible {
+	outline: none;
+}
+.editor-buffer {
+	flex: 1;
+	overflow: auto;
+	min-height: 0;
+}
+.editor-buffer .code-block {
+	min-height: 100%;
+	overflow: visible;
+	border: 0;
+	background: none;
+	font-size: 13px;
+	line-height: 22px;
+}
+.editor-buffer .code-block pre {
+	margin: 0;
+	font-size: 13px;
+	white-space: pre;
+}
+.editor-buffer .line-numbers {
+	background: var(--canvas);
+	color: var(--comment);
+}
+.editor-text {
+	padding: 8px 0;
+}
+.editor-text div {
+	display: flex;
+	gap: 16px;
+	white-space: pre-wrap;
+}
+.editor-text b {
+	flex: none;
+	width: 5ch;
+	text-align: right;
+	font-weight: 400;
+	color: var(--comment);
+}
+.editor-text span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.editor-text .head {
+	color: var(--accent);
+	font-weight: 700;
+}
+.editor-text .code span {
+	color: var(--fn);
+}
+.editor-text .item span {
+	color: var(--type);
+}
+.editor-status {
+	display: flex;
+	flex: none;
+	gap: 14px;
+	align-items: center;
+	padding-right: 12px;
+	border-top: 1px solid var(--line);
+	background: var(--surface);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.editor-status b {
+	padding: 0 10px;
+	background: var(--fn);
+	color: var(--canvas);
+}
+.editor-keys {
+	margin-left: auto;
+	color: var(--comment);
+}
+
+.hover {
+	position: fixed;
+	z-index: 60;
+	/* The pointer stays on the name of `ls` under it. */
+	pointer-events: none;
+	overflow: hidden;
+	border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+	border-radius: 10px !important;
+	background: var(--surface);
+	box-shadow: 0 18px 40px rgb(0 0 0 / 0.55) !important;
+	font-size: 12.5px;
+	line-height: 20px;
+	animation: hover-in 140ms 120ms ease-out backwards;
+}
+@keyframes hover-in {
+	from {
+		opacity: 0;
+		translate: 0 6px;
+	}
+}
+.hover-title {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 10px;
+	border-bottom: 1px solid var(--line);
+	color: var(--muted);
+	font-weight: 700;
+}
+.hover-title i {
+	width: 9px;
+	height: 9px;
+	border-radius: 50% !important;
+	background: #ff5f57;
+}
+.hover-title i:nth-child(2) {
+	background: #febc2e;
+}
+.hover-title i:nth-child(3) {
+	margin-right: 8px;
+	background: #28c840;
+}
+.hover-body {
+	padding: 6px 12px;
+	white-space: pre;
+}
+.hover-body em {
+	color: var(--ink);
+	font-style: normal;
+}
+.hover-none,
+.hover-foot {
+	color: var(--comment);
+}
+.hover-foot {
+	padding: 3px 12px;
+	border-top: 1px solid var(--line);
+	font-size: 11px;
+}

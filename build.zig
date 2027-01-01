@@ -18,6 +18,7 @@ pub fn build(b: *std.Build) void {
             .imports = imports,
         }),
     });
+    addBenchHarness(exe.root_module, stdx);
     b.installArtifact(exe);
 
     const run = b.addRunArtifact(exe);
@@ -27,18 +28,24 @@ pub fn build(b: *std.Build) void {
     run.stdio = .inherit;
     b.step("run", "Run toolsx on this project").dependOn(&run.step);
 
-    const tests = b.addRunArtifact(b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            // `mutate/tests/memory_test.zig` asks the C library for the process id.
-            .link_libc = true,
-            .imports = imports,
-        }),
-    }));
+    const test_module = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        // `mutate/tests/memory_test.zig` asks the C library for the process id.
+        .link_libc = true,
+        .imports = imports,
+    });
+    addBenchHarness(test_module, stdx);
+    const tests = b.addRunArtifact(b.addTest(.{ .root_module = test_module }));
     b.step("test", "Run tests").dependOn(&tests.step);
 
     addCallgraphCheck(b, exe);
+}
+
+/// `toolsx bench` writes these files of `stdx` beside the benchmarks of a project.
+fn addBenchHarness(module: *std.Build.Module, stdx: *std.Build.Dependency) void {
+    module.addAnonymousImport("stdx_bench_harness", .{ .root_source_file = stdx.path("src/bench/bench.zig") });
+    module.addAnonymousImport("stdx_bench_runner", .{ .root_source_file = stdx.path("src/bench/runner.zig") });
 }
 
 /// `zig build callgraph-check` compares the graph of a small project with the

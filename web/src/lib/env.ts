@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-export type FishFunction = { name: string; lines: string[] };
-export type Env = { user: string; zig: string; branch: string; dir: string; functions: FishFunction[] };
+export type Env = { user: string; zig: string; branch: string; dir: string };
 
-const NONE: Env = { user: "guest", zig: "", branch: "", dir: "", functions: [] };
+const NONE: Env = { user: "guest", zig: "", branch: "", dir: "" };
 let env = NONE;
 export const ready: Promise<void> = fetch("env.json")
 	.then((response) => (response.ok ? response.json() : NONE))

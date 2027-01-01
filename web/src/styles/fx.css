@@ -1,0 +1,138 @@
+/* Motion for the feel of a computer. The window powers on, a beam draws the
+   reader, lists print, and a key shows that it was pressed. motion.css turns off
+   the animations here for less motion, and each script asks first. */
+
+/* A screen that powers on: a bright line, which then opens. */
+.desktop .ghostty-power {
+	animation: power-on 520ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes power-on {
+	0% {
+		scale: 0.6 0.004;
+		filter: brightness(6);
+	}
+	40% {
+		scale: 1 0.004;
+		filter: brightness(6);
+	}
+}
+
+.boot {
+	position: absolute;
+	inset: 0;
+	z-index: 3;
+	/* A click goes to the terminal under the log, which takes the keys. */
+	pointer-events: none;
+	overflow: hidden;
+	padding: 12px 14px;
+	background: var(--canvas);
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.7;
+	white-space: pre;
+}
+.boot p:first-child {
+	color: var(--ink);
+	font-weight: 700;
+}
+.boot span {
+	color: var(--comment);
+}
+.boot p:last-child {
+	color: var(--fn);
+}
+.boot p:last-child::after {
+	content: "";
+	display: inline-block;
+	width: 0.6em;
+	height: 1.1em;
+	margin-left: 0.7em;
+	vertical-align: -0.2em;
+	background: var(--ink);
+	animation: blink 400ms steps(1) infinite;
+}
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+.reader-screen {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	/* Solid, so the terminal does not show through it while it goes off. */
+	background: var(--canvas);
+}
+.beam {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	pointer-events: none;
+	border-bottom: 2px solid var(--accent);
+	background: linear-gradient(to top, color-mix(in srgb, var(--accent) 24%, transparent), transparent 90px);
+}
+
+/* The lines of a list come one after the other. */
+.print > * {
+	animation: print 1ms steps(1) backwards;
+	animation-delay: calc(min(sibling-index(), 40) * 14ms);
+}
+@keyframes print {
+	from {
+		visibility: hidden;
+	}
+}
+
+.reader .reader-keys button {
+	margin: -2px -6px;
+	padding: 2px 6px;
+}
+.reader .reader-keys button.hit {
+	animation: hit 320ms ease-out;
+}
+.reader .reader-keys button.hit kbd {
+	animation: hit-key 320ms ease-out;
+}
+@keyframes hit {
+	from {
+		background-color: var(--accent);
+		color: var(--canvas);
+	}
+}
+@keyframes hit-key {
+	from {
+		color: var(--canvas);
+	}
+}
+
+.reader .meter {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-width: 14ch;
+	margin-left: auto;
+	color: var(--muted);
+}
+.reader .meter > span {
+	width: 84px;
+	height: 10px;
+	padding: 1px;
+	border: 1px solid var(--line);
+}
+.reader .meter i {
+	display: block;
+	height: 100%;
+	background: repeating-linear-gradient(90deg, var(--accent) 0 5px, transparent 5px 7px);
+}
+.reader .meter + .reader-quit {
+	margin-left: 0;
+}
+@container (max-width: 560px) {
+	.reader .meter {
+		display: none;
+	}
+	.reader .meter + .reader-quit {
+		margin-left: auto;
+	}
+}

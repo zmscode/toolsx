@@ -99,7 +99,7 @@ repair builds and the single builds.
    `heap/tests/stats_test.zig` need source lines. The tool builds with `-fstrip`, so
    these tests fail with no mutant, and the tool stops. We skipped both tests in our
    copy.
-2. **One unstable test can make a run very slow.** With `--builds 12`, a test failed
+2. **One unstable test can make a run very slow.** With `--builds=12`, a test failed
    when tests ran together. The tool then used one job and one build. Set A took
    503 s. This run says nothing about the best number of builds.
 3. **One compile error can move many mutants to single builds.** In set A, errors

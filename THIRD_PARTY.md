@@ -18,7 +18,7 @@ have code and fonts of other projects:
   as a component
 - [Radix](https://www.radix-ui.com/) Dialog and Tabs, MIT
 - [Motion](https://motion.dev/) for animation, MIT
-- [xterm.js](https://xtermjs.org/) with its fit and WebGL parts, the terminal, MIT
+- [xterm.js](https://xtermjs.org/) with its WebGL part, the terminal, MIT
 - The Sheet and Tabs parts follow [shadcn/ui](https://ui.shadcn.com/), MIT
 - [Tailwind CSS](https://tailwindcss.com/), MIT
 - [Inter](https://rsms.me/inter/) and

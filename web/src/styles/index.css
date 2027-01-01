@@ -5,6 +5,8 @@
 @import "@webtui/css/utils/box.css";
 @import "./terminal.css";
 @import "./reader.css";
+@import "./fx.css";
+@import "./editor.css";
 
 @font-face {
 	font-family: "Inter";

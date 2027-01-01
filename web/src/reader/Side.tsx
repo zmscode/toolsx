@@ -68,7 +68,7 @@ export function Side(props: Props) {
 						{!results.length && <p className="none">No name has "{query}".</p>}
 					</>
 				) : (
-					<nav aria-label="Files">
+					<nav aria-label="Files" className="print">
 						<a className="folder mono" href={`#${project.path}`} aria-current={page ? undefined : "page"}>
 							<span aria-hidden>{FOLDER}</span> {project.name}/
 						</a>

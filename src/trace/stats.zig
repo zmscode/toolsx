@@ -5,6 +5,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const events = @import("events.zig");
+const paths_module = @import("paths.zig");
+const Paths = paths_module.Paths;
+const counters_module = @import("counters.zig");
+const Counters = counters_module.Counters;
 
 /// The most spans open inside each other on one thread. Deeper spans are left out.
 pub const depth_max = 4096;
@@ -48,6 +52,47 @@ pub const ThreadRow = struct {
     busy_ns: u64,
 };
 
+/// A chain of spans. The names are those of the innermost span.
+pub const Path = struct {
+    name: []const u8,
+    file: ?[]const u8,
+    line: u32,
+    /// The number of spans around it in the chain.
+    depth: u32,
+    total_ns: u64,
+    self_ns: u64,
+    /// It holds spans inside spans of the same name and location.
+    recursive: bool = false,
+};
+
+/// One counter, such as the live bytes of a heap.
+pub const Counter = struct {
+    /// The name of the counter.
+    name: []const u8,
+    /// The key in `args`, or empty for `value`.
+    series: []const u8 = "",
+    /// The process of the counter.
+    process_id: i128 = 0,
+    /// The number of samples.
+    sample_count: u64,
+    /// The first value by time.
+    start: f64,
+    /// The lowest value.
+    lowest: f64,
+    /// The highest value.
+    peak: f64,
+    /// The last value by time.
+    end: f64,
+    /// When the peak was, from the start of the first span. It is negative for a
+    /// peak before that span.
+    peak_at_ns: i64 = 0,
+    /// The thread that recorded the peak.
+    peak_thread: i128 = 0,
+    /// The spans open on that thread at the peak, the outermost first. It is
+    /// empty for complete events, which have no order.
+    peak_spans: []const []const u8 = &.{},
+};
+
 /// The events that are left out, because the file is damaged or from another tool.
 pub const Skipped = struct {
     /// Events that lack a field, or have a field of the wrong type.
@@ -68,6 +113,12 @@ pub const Skipped = struct {
 pub const Summary = struct {
     /// One row for each span, the largest self time first.
     rows: []Row,
+    /// The chains of spans, as a tree.
+    paths: []const Path = &.{},
+    /// Spans with no path of their own, because there are too many paths.
+    paths_cut: u64 = 0,
+    /// The counters, by name.
+    counters: []const Counter = &.{},
     /// The threads with a span, the busiest first.
     threads: []const ThreadRow = &.{},
     /// The number of threads with a B, E, X, i or C event.
@@ -87,6 +138,8 @@ pub const ReadError = events.ReadError || error{
     TooManySpans,
     /// The file has more than `threads_max` threads.
     TooManyThreads,
+    /// The file has more than `counters.counters_max` counters.
+    TooManyCounters,
 };
 
 /// Reads a whole trace file and adds up its spans.
@@ -120,6 +173,7 @@ const ThreadId = struct { process_id: i128, thread_id: i128 };
 /// A span with a start and no end.
 const Open = struct {
     row: u32,
+    path: u32,
     start_ns: i64,
     /// The time of the child spans that ended.
     child_ns: u64 = 0,
@@ -144,6 +198,7 @@ const Thread = struct {
 /// A span that ended.
 const Span = struct {
     row: u32,
+    path: u32,
     start_ns: i64,
     length_ns: u64,
     child_ns: u64,
@@ -181,6 +236,8 @@ const Builder = struct {
     first_ns: i64 = std.math.maxInt(i64),
     last_ns: i64 = std.math.minInt(i64),
     closed_at_cut: u64 = 0,
+    paths: Paths = .{},
+    counters: Counters = .{},
 
     /// Counts an item that is not an event.
     pub fn reject(builder: *Builder) void {
@@ -208,6 +265,7 @@ const Builder = struct {
             .thread_id = thread_id,
         });
         if (phase == 'X') return builder.addComplete(thread, event, time_ns);
+        if (phase == 'C') return builder.count(thread, event, time_ns);
         if (phase != 'B' and phase != 'E') return;
         // With times in order, the child spans of a span are inside it and apart.
         if (time_ns < thread.last_ns) {
@@ -218,6 +276,27 @@ const Builder = struct {
         thread.has_pairs = true;
         if (phase == 'B') return builder.begin(thread, event, time_ns);
         builder.end(thread, event.name, time_ns);
+    }
+
+    /// Adds the values of a counter event.
+    fn count(builder: *Builder, thread: *const Thread, event: events.Event, time_ns: i64) ReadError!void {
+        const name = event.name orelse return builder.reject();
+        if (event.numbers.len == 0) return builder.reject();
+        const index = thread - builder.threads.values().ptr;
+        const id = builder.threads.keys()[index];
+        for (event.numbers) |number| {
+            const series = if (std.mem.eql(u8, number.key, "value")) "" else number.key;
+            try builder.counters.add(builder.arena, .{
+                .process_id = id.process_id,
+                .name = name,
+                .series = series,
+            }, .{
+                .time_ns = time_ns,
+                .thread_id = id.thread_id,
+                .path = if (thread.open.getLastOrNull()) |span| span.path else paths_module.none,
+                .value = number.value,
+            });
+        }
     }
 
     fn findThread(builder: *Builder, id: ThreadId) ReadError!*Thread {
@@ -259,10 +338,13 @@ const Builder = struct {
             return;
         }
         const row = try builder.findRow(event);
+        const outer = pathOfRow(thread.open.items, row);
+        const around = if (thread.open.getLastOrNull()) |span| span.path else paths_module.none;
         try thread.open.append(builder.arena, .{
             .row = row,
+            .path = outer orelse try builder.paths.child(builder.arena, around, row),
             .start_ns = time_ns,
-            .nested = isOpen(thread.open.items, row),
+            .nested = outer != null,
         });
     }
 
@@ -303,6 +385,7 @@ const Builder = struct {
         const thread_id = builder.threadIdOf(thread);
         builder.record(thread_id, .{
             .row = span.row,
+            .path = span.path,
             .start_ns = span.start_ns,
             .length_ns = length_ns,
             .child_ns = span.child_ns,
@@ -327,6 +410,11 @@ const Builder = struct {
         if (!span.nested) row.total_ns +|= span.length_ns;
         row.length_sum_ns +|= span.length_ns;
         row.self_ns +|= span.length_ns - span.child_ns;
+        builder.paths.record(span.path, .{
+            .length_ns = span.length_ns,
+            .self_ns = span.length_ns - span.child_ns,
+            .nested = span.nested,
+        });
         if (span.length_ns >= row.longest_ns) {
             row.longest_ns = span.length_ns;
             // `finish` makes it relative to the first span.
@@ -355,8 +443,6 @@ const Builder = struct {
         var stack: std.ArrayList(Span) = .empty;
         for (thread.complete.items) |next| {
             builder.closeBefore(thread_id, &stack, next.start_ns);
-            var nested = false;
-            for (stack.items) |outer| nested = nested or outer.row == next.row;
             if (stack.items.len > 0) {
                 const outer = &stack.items[stack.items.len - 1];
                 if (endOf(next.start_ns, next.length_ns) > endOf(outer.start_ns, outer.length_ns)) {
@@ -369,12 +455,15 @@ const Builder = struct {
                 }
                 outer.child_ns +|= next.length_ns;
             } else thread.busy_ns +|= next.length_ns;
+            const same = pathOfRow(stack.items, next.row);
+            const around = if (stack.getLastOrNull()) |span| span.path else paths_module.none;
             try stack.append(builder.arena, .{
                 .row = next.row,
+                .path = same orelse try builder.paths.child(builder.arena, around, next.row),
                 .start_ns = next.start_ns,
                 .length_ns = next.length_ns,
                 .child_ns = 0,
-                .nested = nested,
+                .nested = same != null,
             });
         }
         builder.closeBefore(thread_id, &stack, std.math.maxInt(i64));
@@ -424,6 +513,9 @@ const Builder = struct {
 
         return .{
             .rows = try builder.finishRows(),
+            .paths = try builder.finishPaths(),
+            .paths_cut = builder.paths.cut_count,
+            .counters = try builder.finishCounters(),
             .threads = threads.items,
             .thread_count = builder.threads.count(),
             .elapsed_ns = if (builder.last_ns < builder.first_ns) 0 else @intCast(builder.last_ns - builder.first_ns),
@@ -432,6 +524,67 @@ const Builder = struct {
             .closed_at_cut = builder.closed_at_cut,
             .mixed_threads = mixed,
         };
+    }
+
+    fn finishPaths(builder: *Builder) Allocator.Error![]const Path {
+        const found = try builder.paths.list(builder.arena);
+        const named = try builder.arena.alloc(Path, found.len);
+        for (named, found) |*path, item| {
+            const key = builder.rows.keys()[item.row];
+            path.* = .{
+                .name = key.name,
+                .file = key.file,
+                .line = key.line,
+                .depth = item.depth,
+                .total_ns = item.total_ns,
+                .self_ns = item.self_ns,
+                .recursive = item.recursive,
+            };
+        }
+
+        return named;
+    }
+
+    fn finishCounters(builder: *Builder) Allocator.Error![]const Counter {
+        const found = builder.counters.map.values();
+        // With no span, the times are from the first sample.
+        var base_ns = builder.first_ns;
+        if (builder.last_ns < builder.first_ns) {
+            for (found) |totals| base_ns = @min(base_ns, totals.first.time_ns);
+        }
+        const list = try builder.arena.alloc(Counter, found.len);
+        for (list, builder.counters.map.keys(), found) |*counter, key, totals| {
+            counter.* = .{
+                .name = key.name,
+                .series = key.series,
+                .process_id = key.process_id,
+                .sample_count = totals.sample_count,
+                .start = totals.first.value,
+                .lowest = totals.lowest,
+                .peak = totals.peak.value,
+                .end = totals.last.value,
+                .peak_at_ns = totals.peak.time_ns -| base_ns,
+                .peak_thread = totals.peak.thread_id,
+                .peak_spans = try builder.spanNames(totals.peak.path),
+            };
+        }
+        std.mem.sort(Counter, list, {}, isCounterBefore);
+
+        return list;
+    }
+
+    /// The names of the spans of `path`, the outermost first.
+    fn spanNames(builder: *const Builder, path: u32) Allocator.Error![]const []const u8 {
+        const nodes = builder.paths.nodes.keys();
+        var names: std.ArrayList([]const u8) = .empty;
+        var next = path;
+        // A parent is made before its child, so the index goes down each turn.
+        while (next != paths_module.none) : (next = nodes[next].parent) {
+            try names.append(builder.arena, builder.rows.keys()[nodes[next].row].name);
+        }
+        std.mem.reverse([]const u8, names.items);
+
+        return names.items;
     }
 
     fn finishRows(builder: *Builder) Allocator.Error![]Row {
@@ -449,15 +602,26 @@ const Builder = struct {
     }
 };
 
-fn isOpen(open: []const Open, row: u32) bool {
+/// The path of the innermost span of `row` in `open`, a stack of `Open` or
+/// `Span`. Null when there is none.
+fn pathOfRow(open: anytype, row: u32) ?u32 {
     var index = open.len;
     // A recursive span is usually near, so the search is short.
     while (index > 0) {
         index -= 1;
-        if (open[index].row == row) return true;
+        if (open[index].row == row) return open[index].path;
     }
 
-    return false;
+    return null;
+}
+
+fn isCounterBefore(_: void, a: Counter, b: Counter) bool {
+    const names = std.mem.order(u8, a.name, b.name);
+    if (names != .eq) return names == .lt;
+    const series = std.mem.order(u8, a.series, b.series);
+    if (series != .eq) return series == .lt;
+
+    return a.process_id < b.process_id;
 }
 
 fn endOf(start_ns: i64, length_ns: u64) i64 {

@@ -1,19 +1,15 @@
-//! `toolsx bench`: it runs programs many times and measures each run. See
+//! `toolsx bench`: it measures programs and functions, and compares them. See
 //! bench.md.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const stdx = @import("stdx");
+const measure = @import("measure.zig");
 const Progress = @import("progress.zig").Progress;
-const report = @import("report.zig");
-const style = @import("../style.zig");
 
-/// The measured runs of each benchmark when nothing gives a number.
-pub const runs_default = 10;
-/// The largest number of runs, and of warmup runs.
-pub const runs_max = 100_000;
+/// Where the output of a measured program goes.
+pub const Output = enum { ignore, pipe, inherit };
 
 /// One program to measure.
 pub const Target = struct {
@@ -23,134 +19,48 @@ pub const Target = struct {
     argv: []const []const u8,
     /// The directory it runs in. Null is the current directory.
     directory: ?[]const u8 = null,
+    /// The index of the target that this one is compared with, such as the same
+    /// command of an earlier commit.
+    baseline: ?usize = null,
 };
 
-/// Where the output of a measured program goes.
-pub const Output = enum { ignore, inherit };
+/// The result of one benchmark, of a program or of a function.
+pub const Measured = struct {
+    name: []const u8,
+    /// The time of each run of a program, or of each sample of a function.
+    times_ns: []const f64,
+    /// The mean processor time of a run in user code.
+    cpu_user_ns: ?f64 = null,
+    /// The mean processor time of the system for a run.
+    cpu_system_ns: ?f64 = null,
+    /// The largest resident memory of all runs.
+    memory_peak_bytes: ?u64 = null,
+    /// The allocations of one iteration of a function.
+    allocations: ?f64 = null,
+    /// The bytes that one iteration of a function asks for.
+    bytes: ?f64 = null,
+    /// The bytes that a function handles each second.
+    bytes_per_second: ?f64 = null,
+    /// The iterations of each sample of a function.
+    iterations: ?u64 = null,
+    failure: ?measure.Failure = null,
+    stop: measure.Stop = .exact,
+    /// The index of the result that this one is compared with.
+    baseline: ?usize = null,
+    /// The name of a function without its size, to fit the growth.
+    group: []const u8 = "",
+    /// The input size of a function. Null for none.
+    size: ?usize = null,
+};
 
-/// How to measure.
+/// How to measure programs.
 pub const Options = struct {
-    runs: u32 = runs_default,
-    warmup_runs: u32 = 0,
-    alternate_runs: bool = true,
+    plan: measure.Plan = .{},
     timeout: ?Io.Duration = null,
     output: Output = .ignore,
+    /// Gives the order of the runs.
+    seed: u64 = 0,
 };
-
-/// One measured run.
-pub const Sample = struct {
-    /// The time from the start of the program to its end.
-    wall_ns: u64,
-    /// The largest resident memory. Null when the system gives no number.
-    memory_peak_bytes: ?u64 = null,
-};
-
-/// Why a benchmark stopped.
-pub const Failure = union(enum) {
-    exit_code: u8,
-    signal,
-    timed_out,
-    unknown,
-    /// The program did not start. It holds the name of the error.
-    not_started: []const u8,
-};
-
-/// What one run gave.
-pub const Outcome = union(enum) {
-    sample: Sample,
-    failure: Failure,
-};
-
-/// One run in the order of the measurement.
-pub const Step = struct {
-    benchmark_index: u32,
-    /// A warmup run gives no sample.
-    warmup: bool,
-    /// The number of this run among those of its kind, from 0.
-    run_index: u32,
-};
-
-/// The samples of one benchmark.
-pub const Result = struct {
-    name: []const u8,
-    samples: []const Sample,
-    /// Null when each run passed.
-    failure: ?Failure,
-};
-
-/// The order of all runs: the warmup runs, then the measured runs. With
-/// `alternate_runs`, each round runs each benchmark once, in a random order.
-pub fn order(
-    /// Owns the result.
-    arena: Allocator,
-    benchmark_count: u32,
-    options: Options,
-    /// Gives the order within a round.
-    random: std.Random,
-) Allocator.Error![]const Step {
-    var steps: std.ArrayList(Step) = .empty;
-    const indexes = try arena.alloc(u32, benchmark_count);
-    for (indexes, 0..) |*index, position| index.* = @intCast(position);
-
-    for ([_]bool{ true, false }) |warmup| {
-        const round_count = if (warmup) options.warmup_runs else options.runs;
-        if (!options.alternate_runs) continue;
-        for (0..round_count) |round| {
-            random.shuffle(u32, indexes);
-            for (indexes) |index| {
-                try steps.append(arena, .{ .benchmark_index = index, .warmup = warmup, .run_index = @intCast(round) });
-            }
-        }
-    }
-    if (options.alternate_runs) return steps.items;
-
-    for (0..benchmark_count) |index| {
-        for (0..options.warmup_runs + options.runs) |run_number| {
-            const warmup = run_number < options.warmup_runs;
-            const run_index = if (warmup) run_number else run_number - options.warmup_runs;
-            const step: Step = .{ .benchmark_index = @intCast(index), .warmup = warmup, .run_index = @intCast(run_index) };
-            try steps.append(arena, step);
-        }
-    }
-
-    return steps.items;
-}
-
-/// Runs each step. A benchmark that fails does not run again.
-///
-/// `host` has `started(Step)`, `execute(benchmark_index) !Outcome` and
-/// `finished(Step, Outcome)`.
-pub fn measure(
-    /// Owns the result.
-    arena: Allocator,
-    names: []const []const u8,
-    steps: []const Step,
-    host: anytype,
-) ![]const Result {
-    const samples = try arena.alloc(std.ArrayList(Sample), names.len);
-    @memset(samples, .empty);
-    const failures = try arena.alloc(?Failure, names.len);
-    @memset(failures, null);
-
-    for (steps) |step| {
-        const index = step.benchmark_index;
-        if (failures[index] != null) continue;
-        try host.started(step);
-        const outcome: Outcome = try host.execute(index);
-        switch (outcome) {
-            .sample => |sample| if (!step.warmup) try samples[index].append(arena, sample),
-            .failure => |failure| failures[index] = failure,
-        }
-        try host.finished(step, outcome);
-    }
-
-    const results = try arena.alloc(Result, names.len);
-    for (results, names, samples, failures) |*result, name, list, failure| {
-        result.* = .{ .name = name, .samples = list.items, .failure = failure };
-    }
-
-    return results;
-}
 
 /// Runs the programs and tells the progress.
 const Host = struct {
@@ -159,22 +69,30 @@ const Host = struct {
     options: Options,
     progress: *Progress,
 
-    pub fn started(host: *Host, step: Step) !void {
-        const count = if (step.warmup) host.options.warmup_runs else host.options.runs;
+    pub fn execute(host: *Host, step: measure.Step) !measure.Outcome {
+        const index = step.benchmark_index;
+        const plan = host.options.plan;
         try host.progress.started(.{
-            .benchmark_index = step.benchmark_index,
-            .name = host.targets[step.benchmark_index].name,
-            .warmup = step.warmup,
-            .run_number = step.run_index + 1,
-            .run_count = count,
+            .phase = if (step.warmup) .warmup else .measure,
+            .name = host.targets[index].name,
+            .benchmark_index = index,
+            .run_number = step.run_number,
+            .run_count = if (step.warmup) plan.warmup_runs else plan.runs,
         });
+        const outcome = try host.start(host.targets[index]);
+        switch (outcome) {
+            .sample => |sample| try host.progress.finished(index, sample.wall_ns),
+            .failure => |failure| try host.progress.failed(host.targets[index].name, failure),
+        }
+
+        return outcome;
     }
 
-    pub fn execute(host: *Host, benchmark_index: u32) !Outcome {
-        const target = host.targets[benchmark_index];
+    fn start(host: *Host, target: Target) !measure.Outcome {
         const gpa = host.init.gpa;
         const stream: stdx.os.Output = switch (host.options.output) {
             .ignore => .ignore,
+            .pipe => .discard,
             .inherit => .inherit,
         };
         var result = stdx.os.run(gpa, host.init.io, target.argv, .{
@@ -182,6 +100,7 @@ const Host = struct {
             .stdout = stream,
             .stderr = stream,
             .timeout = host.options.timeout,
+            .stop_children = true,
         }) catch |err| {
             if (err == error.Canceled) return err;
 
@@ -191,17 +110,9 @@ const Host = struct {
 
         return outcomeOf(result);
     }
-
-    pub fn finished(host: *Host, step: Step, outcome: Outcome) !void {
-        const name = host.targets[step.benchmark_index].name;
-        switch (outcome) {
-            .sample => |sample| try host.progress.finished(step.benchmark_index, sample.wall_ns),
-            .failure => |failure| try host.progress.failed(name, failure),
-        }
-    }
 };
 
-fn outcomeOf(result: stdx.os.RunResult) Outcome {
+fn outcomeOf(result: stdx.os.RunResult) measure.Outcome {
     switch (result.status) {
         .exited => |code| if (code != 0) return .{ .failure = .{ .exit_code = code } },
         .signalled => return .{ .failure = .signal },
@@ -210,66 +121,74 @@ fn outcomeOf(result: stdx.os.RunResult) Outcome {
     }
 
     return .{ .sample = .{
-        .wall_ns = @intCast(@max(result.duration.nanoseconds, 0)),
+        .wall_ns = nanoseconds(result.duration),
+        .cpu_user_ns = if (result.cpu_user) |time| nanoseconds(time) else null,
+        .cpu_system_ns = if (result.cpu_system) |time| nanoseconds(time) else null,
         .memory_peak_bytes = if (result.memory_peak) |peak| peak.bytes else null,
     } };
 }
 
-/// Measures the targets and writes the report. Returns 1 when one failed.
-pub fn run(
-    /// The process.
-    init: std.process.Init,
-    /// The programs. It is not empty.
-    targets: []const Target,
-    options: Options,
-    /// The colour modes of the output.
-    color: style.Modes,
-) !u8 {
-    if (comptime !(builtin.os.tag == .linux or builtin.os.tag.isDarwin())) {
-        std.log.err("bench runs on macOS and Linux only", .{});
-
-        return error.Reported;
-    } else {
-        return runSupported(init, targets, options, color);
-    }
+fn nanoseconds(duration: Io.Duration) u64 {
+    return @intCast(@max(duration.nanoseconds, 0));
 }
 
-fn runSupported(init: std.process.Init, targets: []const Target, options: Options, color: style.Modes) !u8 {
+/// Measures each program.
+pub fn programs(
+    /// The process. Its arena owns the result.
+    init: std.process.Init,
+    /// It is not empty.
+    targets: []const Target,
+    options: Options,
+    /// The colour mode of standard error.
+    mode: Io.Terminal.Mode,
+) ![]const Measured {
     const arena = init.arena.allocator();
-    const io = init.io;
-    const names = try arena.alloc([]const u8, targets.len);
-    for (names, targets) |*name, target| name.* = target.name;
+    var generator: std.Random.DefaultPrng = .init(options.seed);
+    const count: u32 = @intCast(targets.len);
+    const plan = options.plan;
+    const step_count: ?usize = if (plan.runs) |runs| count * (runs + plan.warmup_runs) else null;
 
-    var seed: u64 = undefined;
-    io.random(std.mem.asBytes(&seed));
-    var generator: std.Random.DefaultPrng = .init(seed);
-    const steps = try order(arena, @intCast(targets.len), options, generator.random());
+    var progress: Progress = try .init(arena, init.io, mode, count, step_count, options.output == .inherit);
+    progress.startDrawing();
+    defer progress.stop();
+    var host: Host = .{ .init = init, .targets = targets, .options = options, .progress = &progress };
+    const results = try measure.run(arena, count, plan, generator.random(), &host);
 
-    const start: Io.Timestamp = .now(io, .awake);
-    const results = measured: {
-        var progress: Progress = try .init(arena, io, color.err, targets.len, steps.len, options.output == .inherit);
-        progress.startDrawing();
-        defer progress.stop();
-        var host: Host = .{ .init = init, .targets = targets, .options = options, .progress = &progress };
-        break :measured try measure(arena, names, steps, &host);
-    };
-    const total = start.durationTo(.now(io, .awake));
+    const measured = try arena.alloc(Measured, targets.len);
+    for (measured, targets, results) |*one, target, result| one.* = try summaryOf(arena, target, result);
 
-    var buffer: [4096]u8 = undefined;
-    var stdout = Io.File.stdout().writerStreaming(io, &buffer);
-    const terminal: Io.Terminal = .{ .writer = &stdout.interface, .mode = color.out };
-    const histogram = try Io.File.stdout().isTty(io);
-    try report.write(arena, terminal, results, .{ .histogram = histogram, .total_ns = @intCast(total.nanoseconds) });
-    try stdout.interface.flush();
+    return measured;
+}
 
-    for (results) |result| {
-        if (result.failure != null) return 1;
+/// The result of a target from the samples of its runs.
+pub fn summaryOf(arena: Allocator, target: Target, result: measure.Result) Allocator.Error!Measured {
+    const times = try arena.alloc(f64, result.samples.len);
+    var user: stdx.math.Summary = .{};
+    var system: stdx.math.Summary = .{};
+    var peak: ?u64 = null;
+    for (times, result.samples) |*time, sample| {
+        time.* = @floatFromInt(sample.wall_ns);
+        if (sample.cpu_user_ns) |ns| user.add(@floatFromInt(ns));
+        if (sample.cpu_system_ns) |ns| system.add(@floatFromInt(ns));
+        if (sample.memory_peak_bytes) |bytes| peak = @max(peak orelse 0, bytes);
     }
 
-    return 0;
+    return .{
+        .name = target.name,
+        .times_ns = times,
+        .cpu_user_ns = if (user.count > 0) user.mean else null,
+        .cpu_system_ns = if (system.count > 0) system.mean else null,
+        .memory_peak_bytes = peak,
+        .failure = result.failure,
+        .stop = result.stop,
+        .baseline = target.baseline,
+    };
 }
 
 test {
     _ = @import("tests/bench_test.zig");
     _ = @import("tests/report_test.zig");
+    _ = @import("tests/log_test.zig");
+    _ = @import("tests/functions_test.zig");
+    _ = @import("session.zig");
 }

@@ -25,7 +25,6 @@ export function Resize({ drop, onSize }: Props) {
 		const handle = start.currentTarget;
 		const box = handle.parentElement!.getBoundingClientRect();
 		handle.setPointerCapture(start.pointerId);
-		handle.parentElement!.classList.add("ghostty-dragged");
 		// The window stays in the middle, so it grows at both sides: twice the way.
 		// The drop-down stays at the top.
 		const move = (event: globalThis.PointerEvent) => {
@@ -37,10 +36,7 @@ export function Resize({ drop, onSize }: Props) {
 				height: Math.min(innerHeight, Math.max(LEAST.height, height)),
 			});
 		};
-		const end = () => {
-			handle.removeEventListener("pointermove", move);
-			handle.parentElement!.classList.remove("ghostty-dragged");
-		};
+		const end = () => handle.removeEventListener("pointermove", move);
 		handle.addEventListener("pointermove", move);
 		handle.addEventListener("lostpointercapture", end, { once: true });
 	};

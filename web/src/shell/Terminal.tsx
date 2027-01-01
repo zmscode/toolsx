@@ -1,32 +1,58 @@
 // The window of the terminal. As a window it is the first page. As a drop-down it
 // is over each other page. The docs reader makes it large.
 
+import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { Boot, toBoot } from "../fx/Boot";
+import { Decode } from "../fx/Decode";
+import { ReaderScreen } from "../fx/ReaderScreen";
 import type { Model } from "../lib/model";
 import { quit } from "../lib/quit";
-import { Reader } from "../reader/Reader";
-import { type State, closeDocs, mount, read } from "../term/session";
+import { zoomKeys } from "../lib/zoom";
+import { type State, closeDocs, closeSide, mount, openSide, read } from "../term/session";
+import { Editor } from "./Editor";
+import { Hover } from "./Hover";
 import { Resize, type Size } from "./Resize";
 
 type Props = { model: Model; onExit: () => void; drop?: boolean };
 
 export function Terminal({ model, onExit, drop }: Props) {
 	const box = useRef<HTMLDivElement>(null);
-	const [{ title, big, reading }, setState] = useState<State>({
+	// The drop-down leaves the browser's zoom to the page under it.
+	useEffect(() => (drop ? undefined : zoomKeys()), [drop]);
+	// The window powers on with the boot log, once in each tab.
+	const [power] = useState(() => !drop && toBoot());
+	const [{ title, big, reading, side, peek }, setState] = useState<State>({
 		title: "",
 		big: false,
 		reading: null,
+		side: null,
+		peek: null,
 	});
+	const docked = !drop && side !== null;
 	// The size that the reader gave the window, for the shell and for the docs.
 	const [sizes, setSizes] = useState<{ shell?: Size; docs?: Size }>({});
 	const mode = big ? "docs" : "shell";
 	const size = sizes[mode];
-	useEffect(() => void mount(box.current!, { model, onExit, onState: setState }), [model, onExit]);
+	// The window moves to its new size when the mode changes, and only then.
+	const [morph, setMorph] = useState({ big, docked, on: false });
+	if (morph.big !== big || morph.docked !== docked) setMorph({ big, docked, on: true });
+	useEffect(() => {
+		if (!morph.on) return;
+		const done = setTimeout(() => setMorph((old) => ({ ...old, on: false })), 320);
+		return () => clearTimeout(done);
+	}, [morph]);
+	useEffect(() => {
+		// The editor needs a window that is wide enough for the two.
+		const dock = () => !drop && innerWidth >= 760;
+		void mount(box.current!, { model, onExit, onState: setState, dock });
+	}, [model, onExit, drop]);
 	return (
+		<>
 		<section
-			className={`ghostty ${drop ? "ghostty-drop" : ""} ${big ? "ghostty-big ghostty-reading" : ""}`}
+			className={`ghostty ${drop ? "ghostty-drop" : ""} ${big ? "ghostty-big ghostty-reading" : ""} ${morph.on ? "ghostty-morph" : ""} ${power ? "ghostty-power" : ""} ${docked ? "ghostty-dock" : ""}`}
 			aria-label="Terminal"
-			style={size && (drop ? { height: size.height } : size)}
+			style={size && !docked ? (drop ? { height: size.height } : size) : undefined}
 		>
 			<Resize drop={drop} onSize={(next) => setSizes((old) => ({ ...old, [mode]: next }))} />
 			{!drop && (
@@ -52,15 +78,21 @@ export function Terminal({ model, onExit, drop }: Props) {
 					<svg viewBox="0 0 16 14" aria-hidden className="size-[15px]">
 						<path d="M0 1h6l2 2h8v10H0z" fill="currentColor" />
 					</svg>
-					<span className="truncate">{title}</span>
+					<span className="truncate">{reading === null ? title : <Decode text={title} />}</span>
 				</header>
 			)}
 			<div className="ghostty-screen">
 				<div ref={box} className="contents" />
-				{reading !== null && (
-					<Reader model={model} start={reading} onPath={read} onQuit={closeDocs} />
-				)}
+				{!drop && <Boot model={model} />}
+				<AnimatePresence>
+					{reading !== null && (
+						<ReaderScreen key="reader" model={model} start={reading} onPath={read} onQuit={closeDocs} />
+					)}
+				</AnimatePresence>
 			</div>
 		</section>
+			{docked && <Editor model={model} path={side} onOpen={openSide} onClose={closeSide} />}
+			{peek && <Hover model={model} at={peek} />}
+		</>
 	);
 }

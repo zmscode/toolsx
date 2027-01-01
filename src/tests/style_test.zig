@@ -21,7 +21,7 @@ test "writes plain text with colour off, and colour codes with colour on" {
 }
 
 test "colours the headings and names of a usage text, and keeps its words" {
-    const text = "usage: x <command>\n\ncommands:\n  check [name]   run them\n";
+    const text = "Usage: x <command>\n\ncommands:\n  check [name]   run them\n";
 
     var plain: std.Io.Writer.Allocating = .init(testing.allocator);
     defer plain.deinit();

@@ -4,7 +4,8 @@
 export const SPRING = { type: "spring", stiffness: 520, damping: 42 } as const;
 export const QUICK = { duration: 0.18, ease: "easeOut" } as const;
 
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The person asks the system for less motion. */
+export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Scrolls to a part of the page, and lights it for a moment. */
 export function jump(element: Element, smooth = true) {

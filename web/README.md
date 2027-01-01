@@ -43,6 +43,18 @@ The rules come from the `frontend-design` skill of Anthropic, the layout and typ
 notes of [impeccable](https://github.com/pbakaus/impeccable) and
 [Nielsen Norman Group on how people scan](https://www.nngroup.com/articles/layer-cake-pattern-scanning/).
 
+## Motion
+
+The motion gives the feel of a computer. Obey these rules when you change it.
+
+1. Each animation shows a change, such as a new page or a key that you pressed.
+   Nothing moves behind the window.
+2. A person does not wait for it. It is shorter than half a second, and the keys
+   work while it runs. The boot log takes longer, so a key ends it.
+3. It shows true things only. The boot log gives the real times and sizes.
+4. With less motion, each thing is in its last state at once. CSS animations stop
+   in `styles/motion.css`. A script asks `reduced()` first.
+
 ## Layout
 
 | Path              | Contents                                                                    |
@@ -51,6 +63,7 @@ notes of [impeccable](https://github.com/pbakaus/impeccable) and
 | `src/shell/`      | What stays on the screen: header, sidebar, search and "On this page".       |
 | `src/term/`       | The terminal: its line, commands, prompt, history search and colours.       |
 | `src/reader/`     | The reader that `docs` opens: the page, the panel and the keys.             |
+| `src/fx/`         | The boot log, the text that decodes and the entry of the reader.            |
 | `src/fonts/`      | The Nerd Font of the terminal, with only the characters that it needs.      |
 | `src/components/` | Parts that the views use.                                                   |
 | `src/lib/`        | Code with no view: the `main.wasm` wrapper, the model and the text helpers. |

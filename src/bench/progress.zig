@@ -5,7 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const draw = @import("stdx").Io.Terminal.draw;
-const bench = @import("bench.zig");
+const measure = @import("measure.zig");
 const report = @import("report.zig");
 const style = @import("../style.zig");
 
@@ -17,13 +17,18 @@ const pipe_interval_ns = 10 * std.time.ns_per_s;
 const slow_ns = 10 * std.time.ns_per_s;
 const slow_factor = 3;
 
-/// The run that is in progress.
+/// What the tool does at this time.
+pub const Phase = enum { export_files, build, compile, warmup, measure };
+
+/// The work that is in progress.
 pub const Current = struct {
-    benchmark_index: u32,
+    phase: Phase,
     name: []const u8,
-    warmup: bool,
-    run_number: u32,
-    run_count: u32,
+    /// The benchmark of a run. Null for other work.
+    benchmark_index: ?u32 = null,
+    run_number: ?u32 = null,
+    /// Null when the number of runs is not known.
+    run_count: ?u32 = null,
 };
 
 /// The mean time of the runs of one benchmark.
@@ -36,7 +41,8 @@ pub const Progress = struct {
     /// A terminal that the measured program does not write to.
     live: bool,
     usual: []Usual,
-    step_count: usize,
+    /// The number of runs. Null when it is not known.
+    step_count: ?usize,
     done_count: usize = 0,
     start: Io.Timestamp,
     run_start: Io.Timestamp,
@@ -55,7 +61,7 @@ pub const Progress = struct {
         /// The colour mode of standard error.
         mode: Io.Terminal.Mode,
         benchmark_count: usize,
-        step_count: usize,
+        step_count: ?usize,
         /// The measured program writes to the terminal too.
         shared_output: bool,
     ) !Progress {
@@ -91,7 +97,7 @@ pub const Progress = struct {
     pub fn started(progress: *Progress, current: Current) !void {
         progress.mutex.lockUncancelable(progress.io);
         defer progress.mutex.unlock(progress.io);
-        const new_phase = if (progress.current) |last| last.warmup != current.warmup else true;
+        const new_phase = if (progress.current) |last| last.phase != current.phase else true;
         progress.current = current;
         progress.run_start = .now(progress.io, .awake);
         progress.slow_told = false;
@@ -107,7 +113,7 @@ pub const Progress = struct {
         progress.done_count += 1;
     }
 
-    pub fn failed(progress: *Progress, name: []const u8, failure: bench.Failure) !void {
+    pub fn failed(progress: *Progress, name: []const u8, failure: measure.Failure) !void {
         progress.mutex.lockUncancelable(progress.io);
         defer progress.mutex.unlock(progress.io);
         progress.done_count += 1;
@@ -138,7 +144,8 @@ pub const Progress = struct {
         const current = progress.current orelse return;
         progress.frame += 1;
         const run_ns = progress.since(progress.run_start);
-        if (!progress.slow_told and progress.isSlow(current.benchmark_index, run_ns)) {
+        const index = current.benchmark_index;
+        if (!progress.slow_told and index != null and progress.isSlow(index.?, run_ns)) {
             progress.slow_told = true;
             if (!progress.live) try progress.writeLine(current);
         }
@@ -179,21 +186,30 @@ pub const Progress = struct {
     }
 
     fn describe(progress: *const Progress, writer: *Io.Writer, current: Current) !void {
-        const phase = if (current.warmup) "warmup " else "measure";
-        const elapsed_ns = progress.since(progress.start);
-        try writer.print("{s}  {s}  run {d}/{d}  ", .{ phase, current.name, current.run_number, current.run_count });
-        try report.writeDuration(writer, elapsed_ns);
-        try writer.writeAll(" elapsed");
-        if (progress.done_count > 0) {
-            const left = progress.step_count - progress.done_count;
-            try writer.writeAll(", about ");
-            try report.writeDuration(writer, elapsed_ns / progress.done_count * left);
-            try writer.writeAll(" left");
+        const phase = if (current.phase == .export_files) "export" else @tagName(current.phase);
+        try writer.print("{s: <7}  {s}  ", .{ phase, current.name });
+        if (current.run_number) |number| {
+            try writer.print("run {d}", .{number});
+            if (current.run_count) |count| try writer.print("/{d}", .{count});
+            try writer.writeAll("  ");
         }
+        const elapsed_ns = progress.since(progress.start);
+        try report.writeTime(writer, @floatFromInt(elapsed_ns));
+        try writer.writeAll(" elapsed");
+        try progress.describeLeft(writer, elapsed_ns);
         if (progress.slow_told) {
             try writer.writeAll("  slow: this run takes ");
-            try report.writeDuration(writer, progress.since(progress.run_start));
+            try report.writeTime(writer, @floatFromInt(progress.since(progress.run_start)));
         }
+    }
+
+    fn describeLeft(progress: *const Progress, writer: *Io.Writer, elapsed_ns: u64) !void {
+        const step_count = progress.step_count orelse return;
+        if (progress.done_count == 0) return;
+        const left = step_count -| progress.done_count;
+        try writer.writeAll(", about ");
+        try report.writeTime(writer, @floatFromInt(elapsed_ns / progress.done_count * left));
+        try writer.writeAll(" left");
     }
 
     fn writeText(progress: *Progress, text: []const u8) !void {

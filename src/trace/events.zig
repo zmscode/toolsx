@@ -21,6 +21,17 @@ const header = "{\"traceEvents\":[\n";
 /// The longest array start that the JSON reader gets before the rest of a file.
 const resume_bytes_max = header.len;
 
+/// The most numbers of one `args` that are read.
+pub const series_max = 16;
+
+/// One number of `args`. A counter event has one for each of its values.
+pub const Number = struct {
+    /// The key in `args`.
+    key: []const u8,
+    /// Its value.
+    value: f64,
+};
+
 /// The fields of one event that the summary uses. The strings stay valid only
 /// until the next event.
 pub const Event = struct {
@@ -33,6 +44,8 @@ pub const Event = struct {
     thread_id: ?i128 = null,
     file: ?[]const u8 = null,
     line: u32 = 0,
+    /// The numbers of `args`, at most `series_max`.
+    numbers: []const Number = &.{},
     /// A field has the wrong type.
     invalid: bool = false,
 };
@@ -45,7 +58,7 @@ const Line = struct {
     ts: f64,
     pid: u64,
     tid: u64,
-    args: ?struct { file: ?[]const u8 = null, line: ?u32 = null } = null,
+    args: ?struct { file: ?[]const u8 = null, line: ?u32 = null, value: ?f64 = null } = null,
     dur: ?f64 = null,
 };
 
@@ -236,6 +249,12 @@ fn Parser(comptime Sink: type) type {
                 event.line = args.line orelse 0;
                 if (event.file) |path| if (path.len > string_bytes_max) return null;
             }
+            if (line.ph[0] == 'C') {
+                // The field reader reads a counter with other keys.
+                const args = line.args orelse return null;
+                const value = args.value orelse return null;
+                event.numbers = try memory.dupe(Number, &.{.{ .key = "value", .value = value }});
+            }
 
             return event;
         }
@@ -369,19 +388,26 @@ fn Parser(comptime Sink: type) type {
             }
         }
 
-        /// Takes the location from `args`. Other tools can put any value there, so
-        /// a wrong type only leaves the location out.
+        /// Takes the location and the numbers from `args`. Other tools can put any
+        /// value there, so a wrong type only leaves that value out.
         fn readArgs(parser: *Self, event: *Event) ParseError!void {
             if (try parser.json.peekNextTokenType() != .object_begin) return parser.skip();
             _ = try parser.json.next();
             var ignored = false;
+            var numbers: std.ArrayList(Number) = .empty;
             while (try parser.nextKey()) |key| {
                 if (std.mem.eql(u8, key, "file")) {
                     event.file = try parser.readString(&ignored);
-                } else if (std.mem.eql(u8, key, "line")) {
-                    event.line = try parser.readInteger(u32, &ignored) orelse 0;
+                } else if (try parser.json.peekNextTokenType() == .number) {
+                    const text = try parser.readNumber(&ignored) orelse continue;
+                    if (std.mem.eql(u8, key, "line")) event.line = std.fmt.parseInt(u32, text, 10) catch 0;
+                    // The scanner accepted the text, so `parseFloat` reads it.
+                    const value = std.fmt.parseFloat(f64, text) catch unreachable;
+                    if (numbers.items.len == series_max or !std.math.isFinite(value)) continue;
+                    try numbers.append(parser.scratch.allocator(), .{ .key = key, .value = value });
                 } else try parser.skip();
             }
+            event.numbers = numbers.items;
         }
 
         /// The next value, when it is a string. Else it sets `invalid`.

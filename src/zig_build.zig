@@ -151,17 +151,11 @@ fn readCommands(arena: Allocator, io: Io, output: []const u8, programs: Programs
 pub fn withoutColour(arena: Allocator, line: []const u8) Allocator.Error![]const u8 {
     if (std.mem.findScalar(u8, line, '\x1b') == null) return line;
 
-    var plain: std.ArrayList(u8) = .empty;
-    var parts = std.mem.splitSequence(u8, line, "\x1b[");
-    try plain.appendSlice(arena, parts.first());
-    while (parts.next()) |part| {
-        // A code ends at its first byte from `@` to `~`.
-        var end: usize = 0;
-        while (end < part.len and (part[end] < '@' or part[end] > '~')) end += 1;
-        try plain.appendSlice(arena, part[@min(end + 1, part.len)..]);
-    }
+    var plain: Io.Writer.Allocating = .init(arena);
+    // The writer fails only when it has no memory.
+    stdx.Io.Terminal.writeWithoutEscapes(&plain.writer, line) catch return error.OutOfMemory;
 
-    return plain.items;
+    return plain.written();
 }
 
 /// Reads a line such as `info(verbose): cd dir && NAME=value zig test ..`. Returns

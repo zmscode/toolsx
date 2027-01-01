@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileLink } from "../../components/FileLink";
 import { Tags } from "../../components/Tags";
+import { Decode } from "../../fx/Decode";
 import { isMarked } from "../../lib/commands";
 import type { Description } from "../../lib/describe";
 import { toggleMark } from "../../lib/marks";
@@ -42,7 +43,9 @@ export function Title({ model, path, of, onTag }: Props) {
 							.
 						</span>
 					))}
-					<strong>{parts[parts.length - 1]}</strong>
+					<strong>
+						<Decode text={parts[parts.length - 1]} />
+					</strong>
 					{" - "}
 					<span>{item?.summary || of.kind}</span>
 				</h1>

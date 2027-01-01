@@ -143,10 +143,12 @@ clearly useful.
 
 ### Machine output
 
-- Add it where a program needs the values. Send only JSON or DOT to it.
+- Add it where a program needs the values. Send only the data to it: JSON, ZON
+  or DOT.
 - Add fields freely. Never rename, remove or retype one.
 - Numbers stay numbers, with the unit in the name: `mean_ns`.
-- Keep `bench --json=<file>` and `callgraph --format=json` working as they are.
+- Keep `bench --json=<file>`, `callgraph --format=json` and
+  `trace --format=json|zon` working as they are.
 
 ## 3. Enough information, no more
 
@@ -959,6 +961,12 @@ The code did not follow these rules on 2027-01-01. Remove a line when you fix it
 - `bench --pick` prints commit subjects without cleaning them
   (`src/bench/revisions.zig`).
 - `writeClean` misses the control characters from U+0080 to U+009F.
+- `TERM=dumb` does not turn colour off. The detection in `std` does not check it.
+- A `trace` span name of more than 40 cells runs into the file path.
+- `trace` errors show Zig names, such as `FileNotFound`.
+- `trace` does not say when a file has no spans.
+- `trace` does not take `-` for stdin.
+- A command with a missing argument shows an error, not short help.
 
 ## 14. Sources
 

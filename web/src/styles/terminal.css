@@ -433,8 +433,27 @@ dialog {
 /* Placed, so that its height is known when the terminal measures it. */
 .term-host {
 	position: absolute;
-	inset: 12px 10px 12px 16px;
+	inset: 12px 14px;
 	overflow: hidden;
+	/* Its own layers, such as the times of the prompts, stay under what covers it. */
+	isolation: isolate;
+}
+/* What is left of the width after whole cells goes to both sides alike. */
+.term-host .xterm-screen {
+	margin-inline: auto;
+}
+/* The time of a prompt. It is over the grid and is not text in it, so it stays at
+   the right edge on each size of the window. */
+.term-host .prompt-clock {
+	right: 0;
+	overflow: hidden;
+	border-radius: 9px / 50% !important;
+	background: var(--hover);
+	color: var(--ink);
+	font-size: var(--term-size);
+	font-weight: 700;
+	text-align: center;
+	white-space: pre;
 }
 .term-host .xterm,
 .term-host .xterm-screen {
@@ -468,8 +487,9 @@ dialog {
 	width: min(1160px, 100vw - 24px);
 	height: min(700px, 100vh - 48px);
 }
-/* The window grows for the docs reader. */
-.desktop .ghostty {
+/* The window grows for the docs reader, and goes back. Only then: an edge that is
+   dragged, or the browser's window, moves it at once. */
+.desktop .ghostty-morph {
 	transition:
 		width 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
 		height 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -480,10 +500,6 @@ dialog {
 }
 .ghostty-drop.ghostty-big {
 	height: 100vh;
-}
-/* A dragged edge follows the pointer at once. */
-.desktop .ghostty-dragged {
-	transition: none;
 }
 .resize {
 	position: absolute;

@@ -132,9 +132,9 @@ To show what a rule gains, turn it off:
 | Change                                        | `stdx` | Second code base |
 | --------------------------------------------- | ------ | ---------------- |
 | None                                          | 1.4 s  | 2.7 s            |
-| `--jobs 1`: one process at a time             | 2.7 s  | 13.8 s           |
+| `--jobs=1`: one process at a time             | 2.7 s  | 13.8 s           |
 | `--all-tests`: every test for every mutant    | 1.6 s  | 16.1 s           |
-| `--order file`: tests in file order           | 1.4 s  | 3.8 s            |
+| `--order=file`: tests in file order           | 1.4 s  | 3.8 s            |
 | `--exec`: a new program start for each mutant | 1.4 s  | 3.0 s            |
 
 No option turns these off, so they show the time before and after each change:
@@ -209,7 +209,7 @@ In an override of `check`, 0 gives a number back to the tool, and `""` mutates e
 line.
 
 A flag overrides the file, and the file overrides the default. A misspelled setting
-is an error. To use a different file, add `--config <path>`. It has the same form as
+is an error. To use a different file, add `--config=<path>`. It has the same form as
 `toolsx.zon`, and the path is relative to the project directory.
 
 ## The project
@@ -218,7 +218,7 @@ is an error. To use a different file, add `--config <path>`. It has the same for
   `<name>` is the name in `build.zig.zon`.
 - The tool mutates the `.zig` files of your `.paths`, or of each `--src`.
 - It takes the modules that the root imports from the test program of your test
-  step. Or give each with `--module name=path`.
+  step. Or give each with `--module=name=path`.
 - A module that the root imports cannot import a different module.
 
 ## Fuzz tests
@@ -249,15 +249,15 @@ The time grows with the number of mutants and the number of tests. Use these opt
 
 | Option               | Effect                                                                  |
 | -------------------- | ----------------------------------------------------------------------- |
-| `--since <ref>`      | Only mutants on lines that changed since the git ref, committed or not. |
+| `--since=<ref>`      | Only mutants on lines that changed since the git ref, committed or not. |
 | `--one-per-line`     | At most one mutant for each line.                                       |
-| `--only <path:line>` | Only the mutants of one line. Use it while you write a test.            |
+| `--only=<path:line>` | Only the mutants of one line. Use it while you write a test.            |
 | `--list`             | List the mutants and stop.                                              |
-| `--jobs <n>`         | Parallel processes. The default is the CPU count.                       |
-| `--builds <n>`       | Parallel builds of single mutants. The default is half of `--jobs`.     |
-| `--memory <MB>`      | Memory for all programs together. The default is half of the memory.    |
-| `--build-timeout <s>` | Time for each build of the whole project. The default is 600 s.        |
-| `--optimize safe`    | Faster tests and a slower build.                                        |
+| `--jobs=<n>`         | Parallel processes. The default is the CPU count.                       |
+| `--builds=<n>`       | Parallel builds of single mutants. The default is half of `--jobs`.     |
+| `--memory=<MB>`      | Memory for all programs together. The default is half of the memory.    |
+| `--build-timeout=<s>` | Time for each build of the whole project. The default is 600 s.        |
+| `--optimize=safe`    | Faster tests and a slower build.                                        |
 
 `--since` and `--only` put only the selected mutants into the build. The build
 still compiles the whole project, so they shorten the run phase more than the build.
@@ -265,14 +265,14 @@ still compiles the whole project, so they shorten the run phase more than the bu
 A generated project with 48,000 mutants and 4,001 tests takes 5.1 to 5.5 s. The
 build takes 2.1 s, and the mutants take 2.5 s.
 
-On the second code base, `--optimize safe` cut the run phase from 2.0 s to 0.5 s. It
+On the second code base, `--optimize=safe` cut the run phase from 2.0 s to 0.5 s. It
 also raised the build from 0.45 s to 2.9 s. Use it when the run phase is much longer
 than the build. A verdict can differ between the modes, because code can test
 `builtin.mode`.
 
 Google mutates changed lines, and at most one mutant for each line. See [Practical
 Mutation Testing at Scale](https://arxiv.org/abs/2102.11378). In CI, run
-`--since origin/main` on each pull request. Run all mutants at night.
+`--since=origin/main` on each pull request. Run all mutants at night.
 
 ## Use it
 
@@ -281,7 +281,7 @@ toolsx mutate
 ```
 
 ```bash
-toolsx mutate --since HEAD
+toolsx mutate --since=HEAD
 ```
 
 The work files are in `.zig-cache/mutate`. `results.tsv` has one line for each
@@ -305,7 +305,7 @@ mutant. Put `// mutate:skip` on a line to exclude its mutants.
 - A test that needs an earlier test fails when it runs alone. The tool then stops.
 - Tests that write to the same file path can disturb each other. If they fail with no
   mutant, the tool runs one test at a time. If the tool does not see it, use
-  `--jobs 1`.
+  `--jobs=1`.
 - A mutant in code that only the compiler runs shows as "not reached".
 - Code in `tests` and `test` directories, `*_test.zig`, `*_tests.zig` and `build.zig`
   gets no mutants. A `tests` directory that holds `tests.zig` is a module, so only

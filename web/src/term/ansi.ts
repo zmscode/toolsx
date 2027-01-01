@@ -3,7 +3,7 @@
 import { parse } from "../lib/model";
 
 export const ESC = "\x1b";
-const paint = (code: string) => (text: string) => `${ESC}[${code}m${text}${ESC}[0m`;
+export const paint = (code: string) => (text: string) => `${ESC}[${code}m${text}${ESC}[0m`;
 
 export const red = paint("31");
 export const green = paint("32");

@@ -1,67 +1,87 @@
 const std = @import("std");
 const testing = std.testing;
-const bench = @import("../bench.zig");
+const measure = @import("../measure.zig");
 
 /// A host that starts no program. The benchmark `failing` fails its first run.
 const FakeHost = struct {
     failing: ?u32 = null,
-    run_count: u64 = 0,
+    /// Each time is different by this much.
+    jitter_ns: u64 = 0,
+    steps: [512]measure.Step = undefined,
+    run_count: u32 = 0,
 
-    pub fn started(_: *FakeHost, _: bench.Step) !void {}
-
-    pub fn execute(host: *FakeHost, benchmark_index: u32) !bench.Outcome {
+    pub fn execute(host: *FakeHost, step: measure.Step) !measure.Outcome {
+        host.steps[host.run_count] = step;
         host.run_count += 1;
-        if (host.failing == benchmark_index) return .{ .failure = .{ .exit_code = 3 } };
+        if (host.failing == step.benchmark_index) return .{ .failure = .{ .exit_code = 3 } };
 
-        return .{ .sample = .{ .wall_ns = host.run_count } };
+        return .{ .sample = .{ .wall_ns = 1_000 + host.jitter_ns * (host.run_count % 2) } };
     }
-
-    pub fn finished(_: *FakeHost, _: bench.Step, _: bench.Outcome) !void {}
 };
 
-fn steps(arena: std.mem.Allocator, options: bench.Options) ![]const bench.Step {
+fn run(arena: std.mem.Allocator, plan: measure.Plan, host: *FakeHost) ![]const measure.Result {
     var generator: std.Random.DefaultPrng = .init(1);
 
-    return bench.order(arena, 2, options, generator.random());
+    return measure.run(arena, 2, plan, generator.random(), host);
 }
 
-test "order runs each benchmark once in each round, after the warmup" {
+test "each round runs each benchmark once, after the warmup" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
+    var host: FakeHost = .{};
 
-    const found = try steps(arena.allocator(), .{ .runs = 3, .warmup_runs = 1 });
+    const results = try run(arena.allocator(), .{ .runs = 3, .warmup_runs = 1 }, &host);
 
-    try testing.expectEqual(8, found.len);
-    try testing.expect(found[0].warmup and found[1].warmup and !found[2].warmup);
-    var round: usize = 0;
-    while (round < found.len) : (round += 2) {
-        try testing.expect(found[round].benchmark_index != found[round + 1].benchmark_index);
+    try testing.expectEqual(8, host.run_count);
+    try testing.expectEqual(3, results[0].samples.len);
+    try testing.expectEqual(.exact, results[0].stop);
+    var index: usize = 0;
+    while (index < host.run_count) : (index += 2) {
+        try testing.expect(host.steps[index].benchmark_index != host.steps[index + 1].benchmark_index);
     }
 }
 
-test "order without alternate_runs finishes one benchmark first" {
+test "without alternate_runs one benchmark finishes first" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
+    var host: FakeHost = .{};
 
-    const found = try steps(arena.allocator(), .{ .runs = 2, .warmup_runs = 1, .alternate_runs = false });
+    _ = try run(arena.allocator(), .{ .runs = 2, .warmup_runs = 1, .alternate_runs = false }, &host);
 
-    try testing.expectEqual(6, found.len);
-    for (found, 0..) |step, index| try testing.expectEqual(index / 3, step.benchmark_index);
-    try testing.expect(found[0].warmup and !found[1].warmup);
-    try testing.expectEqual(1, found[2].run_index);
+    for (host.steps[0..host.run_count], 0..) |step, index| try testing.expectEqual(index / 3, step.benchmark_index);
 }
 
-test "measure keeps no warmup sample and stops a benchmark that fails" {
+test "a benchmark that fails does not run again" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const order = try steps(arena.allocator(), .{ .runs = 3, .warmup_runs = 1 });
     var host: FakeHost = .{ .failing = 1 };
 
-    const results = try bench.measure(arena.allocator(), &.{ "a", "b" }, order, &host);
+    const results = try run(arena.allocator(), .{ .runs = 3 }, &host);
 
     try testing.expectEqual(3, results[0].samples.len);
-    try testing.expectEqual(null, results[0].failure);
-    try testing.expectEqual(0, results[1].samples.len);
     try testing.expectEqual(3, results[1].failure.?.exit_code);
-    try testing.expectEqual(5, host.run_count);
+    try testing.expectEqual(4, host.run_count);
+}
+
+test "without a number of runs, equal times stop at the least number" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var host: FakeHost = .{};
+
+    const results = try run(arena.allocator(), .{}, &host);
+
+    try testing.expectEqual(measure.runs_min, results[0].samples.len);
+    try testing.expectEqual(.stable, results[0].stop);
+}
+
+test "times that stay different stop at the run limit" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var host: FakeHost = .{ .jitter_ns = 5_000 };
+    var generator: std.Random.DefaultPrng = .init(1);
+
+    const results = try measure.run(arena.allocator(), 1, .{}, generator.random(), &host);
+
+    try testing.expectEqual(.run_limit, results[0].stop);
+    try testing.expectEqual(100, results[0].samples.len);
 }

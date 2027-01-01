@@ -277,6 +277,9 @@ pub fn isTestFile(
     /// A path of a file.
     path: []const u8,
 ) bool {
+    // A benchmark file is like a test: it is not part of the API.
+    if (std.mem.endsWith(u8, path, "_bench.zig")) return true;
+
     return std.mem.endsWith(u8, path, "_test.zig") or project.isInTestsDirectory(io, root, path);
 }
 

@@ -2,9 +2,11 @@
 
 const std = @import("std");
 const Io = std.Io;
-const flags = @import("stdx").flags;
 const shell = @import("stdx").shell;
 const bench_tool = @import("bench/bench.zig");
+const bench_functions = @import("bench/functions.zig");
+const bench_measure = @import("bench/measure.zig");
+const bench_session = @import("bench/session.zig");
 const callgraph_air = @import("callgraph/air.zig");
 const callgraph_formats = @import("callgraph/formats.zig");
 const callgraph_report = @import("callgraph/report.zig");
@@ -57,46 +59,12 @@ pub fn splitAtDashes(args: []const [:0]const u8) Split {
     return .{ .own = args, .build = &.{} };
 }
 
-/// Parses the flags of a command. For `--help` or wrong flags, it writes the text
-/// and ends the process.
-pub fn parseFlags(
-    /// The flags.
-    comptime T: type,
-    /// The process.
-    context: Context,
-    /// The command, for messages.
-    name: []const u8,
-    /// The arguments of the command.
-    args: []const [:0]const u8,
-) T {
-    const arena = context.init.arena.allocator();
-    var output: Io.Writer.Allocating = .init(arena);
-    const options: flags.Options = .{ .program = name, .output = &output.writer };
-
-    return flags.parseSlice(T, arena, args, options) catch |err| {
-        const failed = err != error.Help;
-        const file: Io.File = if (failed) .stderr() else .stdout();
-        // The process ends now, so there is no better place to report a failed write.
-        file.writeStreamingAll(context.init.io, output.written()) catch {};
-        std.process.exit(if (failed) 2 else 0);
-    };
-}
-
 /// Stops `init` when the current directory is not a project.
 fn requireProject(io: Io) error{Reported}!void {
     const name = project.missingFile(io, .cwd()) orelse return;
     std.log.err("there is no {s} here. `toolsx init` needs build.zig and build.zig.zon.", .{name});
 
     return error.Reported;
-}
-
-/// Tells if the arguments ask for the help text.
-fn hasHelp(args: []const [:0]const u8) bool {
-    for (args) |arg| {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return true;
-    }
-
-    return false;
 }
 
 /// Tells if the current directory has a `build.zig`.
@@ -114,26 +82,32 @@ fn sourceEntries(context: Context) ![]const []const u8 {
     return project.sourceEntries(arena, context.init.io, manifest.paths);
 }
 
-/// `toolsx lint [--config=<file>] [path...]`.
-pub fn lint(context: Context, args: []const [:0]const u8, caller: config_file.Caller) !u8 {
+/// The flags of `toolsx lint`.
+pub const LintFlags = struct {
+    /// A file in place of `toolsx.zon`.
+    config: ?[]const u8 = null,
+    positional: struct { paths: []const []const u8 = &.{} },
+
+    pub const about = "Checks the source against the rules of .tools.lint in toolsx.zon. " ++
+        "Without a path, it checks the include list of the config, or the .paths of build.zig.zon.";
+
+    pub const flags = .{
+        .config = @import("stdx").flags.Flag{ .help = "A file in place of toolsx.zon" },
+        .paths = @import("stdx").flags.Flag{ .help = "Files and directories to check" },
+    };
+};
+
+/// `toolsx lint`.
+pub fn lint(context: Context, parsed: LintFlags, caller: config_file.Caller) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
-    if (hasHelp(args)) {
-        try style.writeUsage(io, .stdout(), context.color.out, lint_usage);
-
-        return 0;
-    }
-    var config: ?[]const u8 = null;
+    const config: ?[]const u8 = if (parsed.config) |path|
+        try project.fromStart(arena, io, context.from, path)
+    else
+        null;
     var given: std.ArrayList([:0]const u8) = .empty;
-    for (args) |arg| {
-        if (std.mem.startsWith(u8, arg, "--config=")) {
-            config = try project.fromStart(arena, io, context.from, arg["--config=".len..]);
-            continue;
-        }
-        if (std.mem.startsWith(u8, arg, "-")) {
-            std.process.fatal("unknown flag {s}\n{s}", .{ arg, lint_usage });
-        }
-        try given.append(arena, try arena.dupeSentinel(u8, try project.fromStart(arena, io, context.from, arg), 0));
+    for (parsed.positional.paths) |path| {
+        try given.append(arena, try arena.dupeSentinel(u8, try project.fromStart(arena, io, context.from, path), 0));
     }
 
     var argv: std.ArrayList([:0]const u8) = .empty;
@@ -155,20 +129,8 @@ pub fn lint(context: Context, args: []const [:0]const u8, caller: config_file.Ca
     return lint_tool.run(context.init, settings.lintSettings(caller), excluded, argv.items, context.color.out);
 }
 
-const lint_usage =
-    \\usage: toolsx lint [--config=<file>] [path...]
-    \\
-    \\It checks the paths, or the `include` list of the config, or the `.paths` of
-    \\build.zig.zon. The config is .tools.lint of toolsx.zon, if there is one.
-    \\`toolsx init` makes that file.
-    \\
-;
-
 /// `toolsx init`.
-pub fn initConfig(context: Context, args: []const [:0]const u8) !u8 {
-    _ = parseFlags(struct {
-        pub const about = "Makes toolsx.zon with each setting. It does not replace a file.";
-    }, context, "toolsx init", args);
+pub fn initConfig(context: Context) !u8 {
     try requireProject(context.init.io);
     config_file.writeTemplate(context.init.io, .cwd()) catch |err|
         std.process.fatal("cannot make {s}: {t}", .{ config_file.file_name, err });
@@ -189,8 +151,8 @@ fn loadConfig(context: Context) !config_file.Config {
 }
 
 /// The flags of `toolsx bench`.
-const BenchFlags = struct {
-    /// The measured runs of each benchmark.
+pub const BenchFlags = struct {
+    /// The exact number of measured runs of each benchmark.
     runs: ?u32 = null,
     /// The runs of each benchmark before the measured runs.
     warmup: ?u32 = null,
@@ -198,40 +160,139 @@ const BenchFlags = struct {
     timeout: ?Io.Duration = null,
     /// Where the output of the programs goes.
     output: bench_tool.Output = .ignore,
+    /// Measure the benchmarks of the bench/*_bench.zig files.
+    functions: bool = false,
+    /// Only the function benchmarks with this text in the name.
+    filter: ?[]const u8 = null,
+    /// Compare with this commit.
+    since: ?[]const u8 = null,
+    /// Select the commit to compare with from a list.
+    pick: bool = false,
+    /// Measure the build of the project.
+    build: bool = false,
+    /// Write the whole result to this file.
+    json: ?[]const u8 = null,
+    /// Make bench/ with a starter file in this directory.
+    new: ?[]const u8 = null,
     positional: struct { commands: []const []const u8 = &.{} },
 
-    pub const about = "Runs each command many times and shows its time. A command is one argument, " ++
-        "such as 'zig version'. Without one, it runs the benchmarks of toolsx.zon. " ++
-        "With a timeout, Ctrl+C may not stop the program that runs.";
+    pub const about = "Measures commands, the functions of bench/*_bench.zig files or the build. " ++
+        "A command is one argument, such as 'zig version'. Without one, it runs the benchmarks " ++
+        "of toolsx.zon.";
 };
 
 /// `toolsx bench`.
-pub fn bench(context: Context, args: []const [:0]const u8) !u8 {
-    const parsed = parseFlags(BenchFlags, context, "toolsx bench", args);
-    const settings = (try loadConfig(context)).tools.bench;
-    const runs = parsed.runs orelse settings.runs orelse bench_tool.runs_default;
-    const warmup_runs = parsed.warmup orelse settings.warmup_runs;
-    if (runs == 0 or runs > bench_tool.runs_max or warmup_runs > bench_tool.runs_max) {
-        std.log.err("runs must be 1 to {d}, and warmup runs 0 to {d}", .{ bench_tool.runs_max, bench_tool.runs_max });
+pub fn bench(context: Context, parsed: BenchFlags) !u8 {
+    const arena = context.init.arena.allocator();
+    const io = context.init.io;
+    if (parsed.new) |directory| {
+        const full = try project.fromStart(arena, io, context.from, directory);
+        const path = bench_functions.create(arena, io, full) catch |err| {
+            if (err != error.PathAlreadyExists) return err;
+            std.log.err("{s}/bench already has that benchmark file, and it stays as it is", .{full});
+
+            return 1;
+        };
+        std.log.info("made {s}", .{path});
+
+        return 0;
+    }
+    if (benchConflict(parsed)) |message| {
+        std.log.err("{s}", .{message});
 
         return 2;
     }
-    const given = parsed.positional.commands;
-    const targets = if (given.len > 0) try commandTargets(context, given) else try configTargets(context, settings);
-    if (targets.len == 0) {
-        std.log.err("give a command, or list benchmarks in .tools.bench of {s}", .{config_file.file_name});
+    const config = try loadConfig(context);
+    const settings = config.tools.bench;
+    const runs = parsed.runs orelse settings.runs;
+    const compares = parsed.since != null or parsed.pick;
+    // macOS checks a new program at its first run, which is then very slow. Thus a
+    // program that was just built gets a warmup run.
+    const built_now = compares or (parsed.positional.commands.len == 0 and hasBuildFile(io));
+    const warmup_runs = parsed.warmup orelse @max(settings.warmup_runs, @intFromBool(built_now));
+    const too_many = warmup_runs > bench_measure.runs_max or (runs orelse 1) > bench_measure.runs_max;
+    if (too_many or runs == 0) {
+        std.log.err("runs must be 1 to {d}, and warmup runs 0 to {d}", .{ bench_measure.runs_max, bench_measure.runs_max });
 
         return 2;
     }
+    const subject = try benchSubject(context, parsed, config) orelse return 2;
     const seconds: ?Io.Duration = if (settings.timeout_seconds) |count| .fromSeconds(count) else null;
+    var seed: u64 = undefined;
+    io.random(std.mem.asBytes(&seed));
 
-    return bench_tool.run(context.init, targets, .{
-        .runs = runs,
-        .warmup_runs = warmup_runs,
-        .alternate_runs = settings.alternate_runs,
-        .timeout = parsed.timeout orelse seconds,
-        .output = parsed.output,
+    return bench_session.run(context.init, .{
+        .subject = subject,
+        .options = .{
+            .plan = .{ .runs = runs, .warmup_runs = warmup_runs, .alternate_runs = settings.alternate_runs },
+            .timeout = parsed.timeout orelse seconds,
+            .output = parsed.output,
+            .seed = seed,
+        },
+        .zig = context.zig,
+        .since = parsed.since,
+        .pick = parsed.pick,
+        .build_command = settings.build_command,
+        .history_path = settings.history_path,
+        .json_path = if (parsed.json) |path| try std.fs.path.resolve(arena, &.{ context.from, path }) else null,
+        .has_build_file = hasBuildFile(io),
+        .from = context.from,
     }, context.color);
+}
+
+/// Why the flags cannot go together, or null.
+fn benchConflict(parsed: BenchFlags) ?[]const u8 {
+    const commands = parsed.positional.commands.len > 0;
+    if (commands and (parsed.functions or parsed.build)) return "give commands, --functions or --build, not two of them";
+    if (parsed.functions and parsed.build) return "give --functions or --build, not both";
+    if (parsed.build and (parsed.since != null or parsed.pick)) return "--build cannot compare with a commit";
+    if (parsed.since != null and parsed.pick) return "give --since or --pick, not both";
+    if (parsed.filter != null and !parsed.functions) return "--filter needs --functions";
+
+    return null;
+}
+
+/// What to measure. Null after the message when there is nothing.
+fn benchSubject(context: Context, parsed: BenchFlags, config: config_file.Config) !?bench_session.Subject {
+    if (parsed.build) return .build;
+    if (parsed.functions) return try functionSubject(context, parsed.filter, config);
+    const given = parsed.positional.commands;
+    if (given.len > 0) return .{ .commands = try commandTargets(context, given) };
+    const targets = try configTargets(context, config.tools.bench);
+    if (targets.len > 0) return .{ .configured = targets };
+    std.log.err("give a command, --functions or --build, or list benchmarks in .tools.bench of {s}", .{
+        config_file.file_name,
+    });
+
+    return null;
+}
+
+/// The benchmark files, and the modules of the test program of the project.
+fn functionSubject(context: Context, filter: ?[]const u8, config: config_file.Config) !?bench_session.Subject {
+    const arena = context.init.arena.allocator();
+    const io = context.init.io;
+    const excluded = config.project.excluded_paths;
+    const files = try bench_functions.find(arena, io, try sourceEntries(context), excluded);
+    if (files.len == 0) {
+        std.log.err("there is no bench/*_bench.zig file. Make one with --new=<directory>.", .{});
+
+        return null;
+    }
+    const manifest = try project.readManifest(arena, io);
+    var command: ?zig_build.Command = null;
+    if (hasBuildFile(io)) {
+        const built = try runBuild(context, config.project.test_step_name, &.{});
+        const root = config.project.root_source_file orelse try project.defaultRoot(arena, io, manifest);
+        if (root) |path| command = try findCommand(context, path, config.project.test_step_name, built, null);
+        if (command == null and built.commands.len > 0) command = built.commands[0];
+        if (command == null and !built.passed) {
+            std.log.err("zig build failed, so the modules of the project are not known", .{});
+
+            return error.Reported;
+        }
+    }
+
+    return .{ .functions = .{ .files = files, .command = command, .package_name = manifest.name, .filter = filter } };
 }
 
 /// The commands of the command line. Each one runs where the user is.
@@ -265,28 +326,39 @@ fn configTargets(context: Context, settings: BenchConfig) ![]const bench_tool.Ta
 }
 
 /// The flags of `toolsx trace`.
-const TraceFlags = struct {
+pub const TraceFlags = struct {
     /// The most rows to show. 0 shows all.
     top: usize = trace_tool.top_default,
     /// The column that sorts the rows.
     sort: trace_tool.Order = .self,
+    /// Hides the paths with less than this share of the time, in percent.
+    hide_below: f64 = trace_tool.hide_below_default,
+    /// The form of the output, in place of the one of `toolsx.zon`.
+    format: ?trace_tool.Format = null,
     positional: struct { file: []const u8 },
 
     pub const about = "Shows the count and times of each span of a trace file, " ++
-        "such as one that stdx.trace writes.";
+        "such as one that stdx.trace writes. json and zon hold everything, " ++
+        "so --top and --hide-below do not change them.";
 };
 
 /// `toolsx trace`.
-pub fn trace(context: Context, args: []const [:0]const u8) !u8 {
-    const parsed = parseFlags(TraceFlags, context, "toolsx trace", args);
+pub fn trace(context: Context, parsed: TraceFlags) !u8 {
     const arena = context.init.arena.allocator();
     const path = try project.fromStart(arena, context.init.io, context.from, parsed.positional.file);
 
-    return trace_tool.run(context.init, path, .{ .top = parsed.top, .order = parsed.sort }, context.color);
+    const config = try loadConfig(context);
+
+    return trace_tool.run(context.init, path, .{
+        .format = parsed.format orelse config.tools.trace.output_format,
+        .top = parsed.top,
+        .order = parsed.sort,
+        .hide_below = parsed.hide_below,
+    }, context.color);
 }
 
 /// The flags of `toolsx callgraph`.
-const CallgraphFlags = struct {
+pub const CallgraphFlags = struct {
     /// The functions that call this one.
     callers: ?[]const u8 = null,
     /// The functions that this one calls.
@@ -332,12 +404,10 @@ fn callgraphQuery(parsed: CallgraphFlags) ?callgraph_report.Query {
 }
 
 /// `toolsx callgraph`.
-pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
-    const split = splitAtDashes(args);
-    const parsed = parseFlags(CallgraphFlags, context, "toolsx callgraph", split.own);
+pub fn callgraph(context: Context, parsed: CallgraphFlags, build: []const [:0]const u8) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
-    if (parsed.setup) return setupCompiler(context, split);
+    if (parsed.setup) return setupCompiler(context, parsed, build);
     const config = try loadConfig(context);
     const query = callgraphQuery(parsed) orelse {
         std.log.err("give one of --callers, --callees, --cycles, --unused or --path=<from>,<to>", .{});
@@ -360,7 +430,7 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
         .zig = context.zig,
         .compiler = compiler,
         .steps = steps,
-        .extra = split.build,
+        .extra = build,
         .progress = progress,
     });
     // The line of the progress must be gone before the answer.
@@ -386,9 +456,11 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
 }
 
 /// `toolsx callgraph --setup`. It needs no project.
-fn setupCompiler(context: Context, split: Split) !u8 {
+fn setupCompiler(context: Context, parsed: CallgraphFlags, build: []const [:0]const u8) !u8 {
     // A question or a build argument would be lost without a word.
-    if (split.own.len != 1 or split.build.len != 0) {
+    var others = parsed;
+    others.setup = false;
+    if (!std.meta.eql(others, .{}) or build.len != 0) {
         std.log.err("give --setup alone", .{});
 
         return 2;
@@ -489,7 +561,7 @@ fn allOf(arena: std.mem.Allocator, count: usize) ![]const bool {
 }
 
 /// The flags of `toolsx tests`.
-const TestsFlags = struct {
+pub const TestsFlags = struct {
     /// The `zig build` step that runs the tests, instead of the one in `toolsx.zon`.
     step: ?[]const u8 = null,
 
@@ -498,10 +570,8 @@ const TestsFlags = struct {
 };
 
 /// `toolsx tests`.
-pub fn testsCommand(context: Context, args: []const [:0]const u8) !u8 {
-    const split = splitAtDashes(args);
-    const parsed = parseFlags(TestsFlags, context, "toolsx tests", split.own);
-    const built = try runBuild(context, try chooseStep(context, parsed.step), split.build);
+pub fn testsCommand(context: Context, parsed: TestsFlags, build: []const [:0]const u8) !u8 {
+    const built = try runBuild(context, try chooseStep(context, parsed.step), build);
 
     return @intFromBool(!try judgeTests(context, built));
 }
@@ -575,12 +645,12 @@ fn reportUnrun(context: Context, built: zig_build.Result) !bool {
     return passed;
 }
 
-/// `toolsx mutate`. The flags are those of the tool.
+/// `toolsx mutate`.
 pub fn mutate(
     /// The process.
     context: Context,
     /// The flags.
-    args: []const [:0]const u8,
+    parsed: mutate_tool.Flags,
     /// Whether a person or `check` runs it.
     caller: config_file.Caller,
     /// A `zig build` run that the caller has. Null when there is none.
@@ -588,15 +658,8 @@ pub fn mutate(
 ) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
-    if (hasHelp(args)) {
-        try style.writeUsage(io, .stdout(), context.color.out, mutate_tool.usage);
-
-        return 0;
-    }
-
-    const rebased = try mutate_tool.rebaseArgs(arena, io, context.from, args);
-    const argv = try std.mem.concat(arena, [:0]const u8, &.{ &.{"toolsx mutate"}, rebased });
-    var options = try mutate_tool.parseOptions(arena, io, argv, caller);
+    const rebased = try mutate_tool.rebaseFlags(arena, io, context.from, parsed);
+    var options = try mutate_tool.parseOptions(arena, io, rebased, caller);
     // The paths of the flags are relative to the project.
     if (!std.mem.eql(u8, options.dir, ".")) {
         try std.process.setCurrentPath(io, options.dir);
@@ -687,7 +750,7 @@ fn findModule(found: []const zig_build.Module, import: []const u8) ?zig_build.Mo
 }
 
 /// The flags of `toolsx docs`.
-const DocsFlags = struct {
+pub const DocsFlags = struct {
     /// Check the doc comments, and build no pages. The argument is then a file or
     /// a directory to check.
     check: bool = false,
@@ -706,8 +769,7 @@ const DocsFlags = struct {
 };
 
 /// `toolsx docs`.
-pub fn docs(context: Context, args: []const [:0]const u8) !u8 {
-    const parsed = parseFlags(DocsFlags, context, "toolsx docs", args);
+pub fn docs(context: Context, parsed: DocsFlags) !u8 {
     if (parsed.check) return docsCheck(context, parsed.positional.root, .standalone);
     const arena = context.init.arena.allocator();
     const io = context.init.io;

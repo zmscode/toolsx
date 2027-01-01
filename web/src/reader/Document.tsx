@@ -1,6 +1,7 @@
 // The page at the left: the list of the modules, or the `.md` file of one.
 
 import type { MouseEvent } from "react";
+import { Decode, DecodedHeading } from "../fx/Decode";
 import type { Entry, Model } from "../lib/model";
 import type { Group, Guide } from "./guide";
 import { Text } from "./Text";
@@ -14,7 +15,7 @@ function openRow(event: MouseEvent<HTMLLIElement>) {
 /** Names at the left and what they are at the right. */
 function Names({ items }: { items: Entry[] }) {
 	return (
-		<ul className="names">
+		<ul className="names print">
 			{items.map((item) => (
 				<li key={item.path} className="row" onClick={openRow}>
 					<a className="row-name mono" href={`#${item.path}`}>
@@ -32,9 +33,11 @@ export function Index({ model }: { model: Model }) {
 	const modules = model.children.get(project.path) ?? [];
 	return (
 		<>
-			<h1>{project.name}</h1>
+			<h1>
+				<Decode text={project.name} />
+			</h1>
 			<div className="lead">{project.summary}</div>
-			<h2>Modules</h2>
+			<DecodedHeading text="Modules" />
 			<Names items={modules} />
 		</>
 	);
@@ -51,7 +54,7 @@ function Grouped({ model, path, of, id }: GroupProps) {
 		<div id={id} data-heading>
 			<h3>{of.title.replaceAll("`", "")}</h3>
 			{of.rows.length > 0 && (
-				<ul className="names">
+				<ul className="names print">
 					{of.rows.map((row) =>
 					row.names ? (
 						<li key={row.names} className="row" onClick={openRow}>
@@ -77,13 +80,15 @@ export function Module({ model, path, of }: Props) {
 	const members = model.children.get(path) ?? [];
 	return (
 		<>
-			<h1>{path.slice(path.lastIndexOf(".") + 1)}</h1>
+			<h1>
+				<Decode text={path.slice(path.lastIndexOf(".") + 1)} />
+			</h1>
 			<div className="lead">
 				<Text model={model} path={path} text={of.lead || (model.byPath.get(path)?.summary ?? "")} />
 			</div>
 			{of.sections.map((section) => (
 				<section key={section.id} id={section.id} data-heading>
-					<h2>{section.title}</h2>
+					<DecodedHeading text={section.title} />
 					{section.groups.length ? (
 						<>
 							{section.intro && <Text model={model} path={path} text={section.intro} />}

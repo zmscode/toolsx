@@ -8,6 +8,9 @@
 
 ### project level
 
+- [ ] should each tool get their own temporar artifacts dir when being run
+    - [ ] to safeguard test failures and collating multiple test run data
+    - [ ] likely would be in a `~/.toolsx/*` style dir in the `HOME` dir
 - [ ] (?) ensure data output can be generated quickly and in a consistent format
     - [ ] if possible, in a format that is AI review compatible
 - [ ] add the ability for any tools to log live activities
@@ -89,12 +92,11 @@
 
 `stdx.trace` records spans, and `toolsx trace` summarises the file. These ideas find hot paths.
 
-- [ ] show the hottest chains of spans: the spans inside each other that take the most time
-    - [ ] hide the chains with a small share of the time
-    - [ ] the trace file already has the data, so `stdx` needs no change
 - [ ] read the output of a sampling profiler, for code with no spans
     - [ ] `sample` on macOS and `perf script` give each call chain with names
     - [ ] TBD: a saved `samply` file may have only addresses (not checked)
+- [ ] (?) should `stdx` log records also appear in a trace as instant events?
+- [ ] (?) do traces need to work on Windows?
 - [ ] (?) follow a chain to the work that it starts on another thread
     - [ ] `stdx.trace` must link the spans first. The idea is in the `ideas.md` of `stdx`
     - [ ] `toolsx trace` must then read flow events, which it now skips
@@ -102,15 +104,6 @@
     - [ ] [tracy](https://github.com/baskingspot/tracy)
     - [ ] [zig-tracer](https://github.com/nektro/zig-tracer)
     - [ ] [tracing](https://github.com/tokio-rs/tracing) (note: for rust)
-
-### benchmark
-
-- [ ] save the runs and compare with an earlier run. The design is in [new_tools.md](new_tools.md)
-    - [ ] `--save=<name>` and `--baseline=<name>`
-    - [ ] `--max-regression=<percent>` fails when a benchmark is slower
-- [ ] (?) could we use [testingx](https://github.com/baskingspot/testingx)'s bench functionality to maybe generate benchmarks on demand?
-    - [ ] or use it another way
-    - note: `stdx.bench` already measures functions. `toolsx bench` measures programs
 
 ### callgraph
 
@@ -146,6 +139,12 @@
     - with the new page layout
     - done: 2027-01-01 09:04 +1100, commit `e7fcb63d`
 - [x] `toolsx bench`, which runs programs many times and compares them. See [bench.md](../src/bench/bench.md)
+    - from benchmark
+    - done: 2027-01-01
+- [x] function benchmarks with our own harness, `stdx.bench`, in place of testingx
+    - from benchmark
+    - done: 2027-01-01
+- [x] compare with an earlier git or jj commit, measure the build, and keep a history
     - from benchmark
     - done: 2027-01-01
 - [x] `toolsx trace`, which prints a text summary of a trace file. See [trace.md](../src/trace/trace.md)
@@ -185,6 +184,9 @@
 - [x] near names for an unknown name, and the functions with the most callers in the summary
     - from callgraph
     - done: 2027-01-01 18:49 +1100, commit `99272e8e`
+- [x] hot paths: `toolsx trace` shows the chains of spans that take the most time, and hides the small ones
+    - from trace
+    - done: 2027-01-01 20:24 +1100, not committed
 
 ## parked
 
@@ -227,7 +229,33 @@
 
 - [ ] add a profiling tool
 
-- rejected 2027-01-01: a sampling profiler is much code for each platform. Use `samply`, Instruments or `perf`. Allocation statistics for `stdx` are still in [new_tools.md](new_tools.md)
+- rejected 2027-01-01: a sampling profiler is much code for each platform. Use `samply`, Instruments or `perf`. `stdx.heap.StatsAllocator` gives allocation statistics
+
+### trace and profiling
+
+- [ ] flame and icicle graphs
+- rejected 2027-01-01: the profilers draw them. Use `samply`
+
+- [ ] hardware counters
+- rejected 2027-01-01: they need an interface for each platform, limited on macOS. Use Instruments or `perf`
+
+- [ ] a trace viewer: a timeline, an inspector, dashboards
+- rejected 2027-01-01: [Perfetto](https://ui.perfetto.dev/) views, filters and queries traces
+
+- [ ] a system monitor
+- rejected 2027-01-01: it is not specific to Zig. Use Activity Monitor or `htop`
+
+- [ ] a lock contention tool
+- rejected 2027-01-01: spans around locks give the basics. Use Instruments or Tracy
+
+- [ ] tracing of async work
+- rejected 2027-01-01: the async parts of Zig still change. Look again later
+
+- [ ] spans added without a change to a function
+- rejected 2027-01-01: comptime cannot change a body or redirect its callers. Write `trace.begin` by hand
+
+- [ ] a shared runtime and one profiler for all tools
+- rejected 2027-01-01: only tracing would use it. Split it out when a second user appears
 
 ### memory
 

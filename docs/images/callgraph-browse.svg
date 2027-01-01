@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="872" height="492" viewBox="0 0 872 492" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14">
+<rect width="100%" height="100%" rx="8" fill="#151922" />
+<text x="16" y="30" textLength="134.4" xml:space="preserve" fill="#56c8d8" font-weight="bold">toolsx callgraph</text>
+<text x="175.6" y="30" textLength="378.0" xml:space="preserve" fill="#7d8595">901 functions   70 files   4 recursive groups</text>
+<path d="M16 45H856" stroke="#3a4150" />
+<text x="16" y="70" textLength="109.2" xml:space="preserve" fill="#d6d9e0">filter: print</text>
+<text x="32.8" y="90" textLength="235.2" xml:space="preserve" fill="#7d8595">function             callers</text>
+<rect x="16" y="96" width="268.8" height="20" fill="#56c8d8" />
+<text x="16" y="110" textLength="235.2" xml:space="preserve" fill="#10131a" font-weight="bold">&gt; style.print             37</text>
+<text x="16" y="130" textLength="235.2" xml:space="preserve" fill="#d6d9e0">  sites.Renderer.print     2</text>
+<text x="16" y="150" textLength="134.4" xml:space="preserve" fill="#7d8595">  2 of 901 match</text>
+<path d="M297.2 65V445" stroke="#3a4150" />
+<text x="318.4" y="70" textLength="100.8" xml:space="preserve" fill="#56c8d8" font-weight="bold">Callers (37)</text>
+<text x="444.4" y="70" textLength="92.4" xml:space="preserve" fill="#7d8595">Callees (0)</text>
+<text x="335.2" y="90" textLength="361.2" xml:space="preserve" fill="#d6d9e0">failed           src/bench/progress.zig:116</text>
+<text x="335.2" y="110" textLength="336.0" xml:space="preserve" fill="#d6d9e0">write            src/bench/report.zig:96</text>
+<rect x="318.4" y="116" width="537.6" height="20" fill="#56c8d8" />
+<text x="318.4" y="130" textLength="361.2" xml:space="preserve" fill="#10131a" font-weight="bold">&gt; writeWarnings    src/bench/report.zig:187</text>
+<text x="335.2" y="150" textLength="344.4" xml:space="preserve" fill="#d6d9e0">writeRatio       src/bench/report.zig:221</text>
+<text x="335.2" y="170" textLength="344.4" xml:space="preserve" fill="#d6d9e0">writeFastest     src/bench/report.zig:252</text>
+<text x="335.2" y="190" textLength="361.2" xml:space="preserve" fill="#d6d9e0">pick             src/bench/revisions.zig:64</text>
+<text x="335.2" y="210" textLength="176.4" xml:space="preserve" fill="#7d8595">31 more callers below</text>
+<path d="M293.2 245H856" stroke="#3a4150" />
+<text x="318.4" y="264" textLength="201.6" xml:space="preserve" fill="#d6d9e0" font-weight="bold">src/bench/report.zig:187</text>
+<text x="318.4" y="290" textLength="25.2" xml:space="preserve" fill="#7d8595">187</text>
+<text x="360.4" y="290" textLength="495.6" xml:space="preserve" fill="#d6d9e0">fn writeWarnings(terminal: Io.Terminal, one: bench.Measure…</text>
+<text x="318.4" y="310" textLength="25.2" xml:space="preserve" fill="#7d8595">188</text>
+<text x="360.4" y="310" textLength="420.0" xml:space="preserve" fill="#d6d9e0">    var found = warnings(one, summary).iterator();</text>
+<text x="318.4" y="330" textLength="25.2" xml:space="preserve" fill="#7d8595">189</text>
+<text x="360.4" y="330" textLength="302.4" xml:space="preserve" fill="#d6d9e0">    while (found.next()) |warning| {</text>
+<text x="318.4" y="350" textLength="25.2" xml:space="preserve" fill="#7d8595">190</text>
+<text x="360.4" y="350" textLength="495.6" xml:space="preserve" fill="#e5c07b">        try style.print(terminal, .warning, "  warning:", …</text>
+<text x="318.4" y="370" textLength="25.2" xml:space="preserve" fill="#7d8595">191</text>
+<text x="360.4" y="370" textLength="327.6" xml:space="preserve" fill="#d6d9e0">        const writer = terminal.writer;</text>
+<text x="318.4" y="390" textLength="25.2" xml:space="preserve" fill="#7d8595">192</text>
+<text x="360.4" y="390" textLength="218.4" xml:space="preserve" fill="#d6d9e0">        switch (warning) {</text>
+<text x="360.4" y="410" textLength="386.4" xml:space="preserve" fill="#7d8595">yellow: a line with the name "print". A guess.</text>
+<path d="M16 445H856" stroke="#3a4150" />
+<text x="16" y="470" textLength="621.6" xml:space="preserve" fill="#7d8595">up/down move   tab pane   enter open   e edit   / filter   ? keys   q quit</text>
+</svg>

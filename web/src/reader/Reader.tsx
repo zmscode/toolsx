@@ -2,12 +2,14 @@
 // the left is the `.md` file of one module, and it stays while the reader looks at
 // names. The panel at the right has the files, or the name that the reader opened.
 
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useScroll } from "motion/react";
+import { type MouseEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { marks, toggleMark, visit } from "../lib/marks";
 import type { Model } from "../lib/model";
 import { Detail } from "./Detail";
 import { Index, Module } from "./Document";
 import { guide } from "./guide";
+import { Meter } from "./Meter";
 import { type Heading, Side, type Tab } from "./Side";
 
 /** The module of the page, or "" for the list, and the names open in the panel. */
@@ -53,9 +55,14 @@ type Props = {
 	/** Tells the window which name the reader has, for its title. */
 	onPath: (path: string) => void;
 	onQuit: (page?: string) => void;
+	/** False while the reader goes off the screen. */
+	live: boolean;
 };
 
-export function Reader({ model, start, onPath, onQuit }: Props) {
+// A drag of the window's edge draws the window again at each step, not the docs.
+export const Reader = memo(Docs);
+
+function Docs({ model, start, onPath, onQuit, live }: Props) {
 	const [place, setPlace] = useState(() => placeOf(model, start));
 	const past = useRef<Place[]>([]);
 	const future = useRef<Place[]>([]);
@@ -68,6 +75,7 @@ export function Reader({ model, start, onPath, onQuit }: Props) {
 	const doc = useRef<HTMLDivElement>(null);
 	const find = useRef<HTMLInputElement>(null);
 	const saved = useMarks();
+	const { scrollYProgress } = useScroll({ container: doc });
 
 	const project = model.entries[0].path;
 	const modules = model.children.get(project) ?? [];
@@ -176,9 +184,21 @@ export function Reader({ model, start, onPath, onQuit }: Props) {
 		// The page behind has keys of its own, which must not act now.
 		event.stopPropagation();
 		event.preventDefault();
+		// `⌘K` is the search, not the `k` of the list of files.
+		hit(command ? "/" : event.key);
 		act();
 	};
+	/** The button of a key shows that the key was pressed. */
+	const hit = (key: string) => {
+		const button = box.current!.querySelector<HTMLElement>(`.reader-keys [data-keys~="${CSS.escape(key)}"]`);
+		if (!button) return;
+		button.classList.remove("hit");
+		// A read of the width starts the animation again on a second press.
+		void button.offsetWidth;
+		button.classList.add("hit");
+	};
 	useEffect(() => {
+		if (!live) return;
 		addEventListener("keydown", key, true);
 		return () => removeEventListener("keydown", key, true);
 	});
@@ -254,23 +274,24 @@ export function Reader({ model, start, onPath, onQuit }: Props) {
 				)}
 			</aside>
 			<footer className="reader-keys mono">
-				<button className="reader-extra" onClick={() => browse(1)}>
+				<button className="reader-extra" data-keys="j k" onClick={() => browse(1)}>
 					<kbd>j k</kbd>next, last file
 				</button>
-				<button onClick={search}>
+				<button data-keys="/ s" onClick={search}>
 					<kbd>/</kbd>find a name
 				</button>
-				<button onClick={back}>
+				<button data-keys="Escape" onClick={back}>
 					<kbd>esc</kbd>back
 				</button>
-				<button className="reader-extra" onClick={save}>
+				<button className="reader-extra" data-keys="m" onClick={save}>
 					<kbd>m</kbd>
 					{saved.includes(current) ? "saved ★" : "save"}
 				</button>
 				<button className="reader-swap" onClick={() => setBeside(!beside)}>
 					{beside ? "show page" : "show files"}
 				</button>
-				<button className="reader-quit" onClick={() => onQuit()}>
+				<Meter value={scrollYProgress} />
+				<button className="reader-quit" data-keys="q" onClick={() => onQuit()}>
 					<kbd>q</kbd>quit
 				</button>
 			</footer>

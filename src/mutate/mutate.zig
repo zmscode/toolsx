@@ -17,33 +17,60 @@ const memory = @import("memory.zig");
 const config_file = @import("../config.zig");
 const project_files = @import("../project.zig");
 const style = @import("../style.zig");
+const Flag = @import("stdx").flags.Flag;
 
-pub const usage =
-    \\usage: toolsx mutate [options] [root.zig]
-    \\
-    \\  --dir <path>         the project directory (default: .)
-    \\  --config <path>      a file in place of toolsx.zon, for its .tools.mutate
-    \\  --src <path>         mutate the .zig files under this path (repeatable, default: src)
-    \\  --module <name=path> a module that the root imports (repeatable)
-    \\  --work <path>        the work directory (default: .zig-cache/mutate)
-    \\  --jobs <n>           parallel processes (default: the CPU count)
-    \\  --builds <n>         parallel builds of single mutants (default: half of --jobs)
-    \\  --memory <MB>        most memory for all programs (default: half of the system memory)
-    \\  --build-timeout <s>  most time for the builds of the whole project (default: 600)
-    \\  --optimize <mode>    debug or safe (default: debug)
-    \\  --zig <path>         the compiler (default: zig)
-    \\  --since <git ref>    run only mutants on lines that changed since the ref
-    \\  --one-per-line       run at most one mutant for each line
-    \\  --only <path:line>   run only the mutants of this line (repeatable)
-    \\  --list               list the mutants and stop
-    \\
-    \\for measurements:
-    \\  --alone              one build for each mutant, to compare and to check results
-    \\  --all-tests          run all tests for each mutant
-    \\  --order <by>         time (default) or file: the order of the tests
-    \\  --exec               start a new process image for each mutant
-    \\
-;
+/// The flags of `toolsx mutate`. A flag that is not given leaves the setting of
+/// `toolsx.zon`.
+pub const Flags = struct {
+    dir: ?[]const u8 = null,
+    config: ?[]const u8 = null,
+    src: []const []const u8 = &.{},
+    /// The `.paths` of the project's package.
+    package_path: []const []const u8 = &.{},
+    module: []const []const u8 = &.{},
+    work: ?[]const u8 = null,
+    jobs: ?usize = null,
+    builds: ?usize = null,
+    memory: ?u64 = null,
+    build_timeout: ?u64 = null,
+    optimize: ?[]const u8 = null,
+    zig: ?[]const u8 = null,
+    since: ?[]const u8 = null,
+    one_per_line: bool = false,
+    only: []const []const u8 = &.{},
+    list: bool = false,
+    alone: bool = false,
+    all_tests: bool = false,
+    order: Order = .time,
+    exec: bool = false,
+    positional: struct { root: ?[]const u8 = null },
+
+    pub const about = "Runs mutation tests. Paths start at the project directory.";
+
+    pub const flags = .{
+        .root = Flag{ .help = "The root file, such as src/root.zig" },
+        .dir = Flag{ .help = "The project directory (default: .)" },
+        .config = Flag{ .help = "A file in place of toolsx.zon, for its .tools.mutate" },
+        .src = Flag{ .help = "Mutate the .zig files under this path (repeatable, default: src)" },
+        .package_path = Flag{ .help = "A path of the package, used without --src (repeatable)" },
+        .module = Flag{ .help = "name=path of a module that the root imports (repeatable)" },
+        .work = Flag{ .help = "The work directory (default: .zig-cache/mutate)" },
+        .jobs = Flag{ .help = "Parallel processes (default: the CPU count)" },
+        .builds = Flag{ .help = "Parallel builds of single mutants (default: half of --jobs)" },
+        .memory = Flag{ .help = "Most MB for all programs (default: half of the system memory)" },
+        .build_timeout = Flag{ .help = "Most seconds for the builds of the whole project (default: 600)" },
+        .optimize = Flag{ .help = "debug or safe (default: debug)" },
+        .zig = Flag{ .help = "The compiler (default: zig)" },
+        .since = Flag{ .help = "Run only mutants on lines that changed since the git ref" },
+        .one_per_line = Flag{ .help = "Run at most one mutant for each line" },
+        .only = Flag{ .help = "Run only the mutants of this path:line (repeatable)" },
+        .list = Flag{ .help = "List the mutants and stop" },
+        .alone = Flag{ .help = "For measurements: one build for each mutant" },
+        .all_tests = Flag{ .help = "For measurements: run all tests for each mutant" },
+        .order = Flag{ .help = "For measurements: the order of the tests" },
+        .exec = Flag{ .help = "For measurements: a new process image for each mutant" },
+    };
+};
 
 const runner_source = @embedFile("runner.zig");
 const memory_source = @embedFile("memory.zig");
@@ -172,11 +199,10 @@ pub fn run(init: std.process.Init, parsed: Options, color: Io.Terminal.Mode) !u8
     return mutate(&context);
 }
 
-/// Reads the flags, and the settings of `toolsx.zon` under them. `args[0]` is the
-/// name of the program.
-pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8, caller: config_file.Caller) !Options {
-    const given = try readFlags(arena, args, .{});
-    var dir = try Io.Dir.cwd().openDir(io, given.dir, .{});
+/// The flags, with the settings of `toolsx.zon` under them.
+pub fn parseOptions(arena: Allocator, io: Io, given: Flags, caller: config_file.Caller) !Options {
+    const project_path = given.dir orelse ".";
+    var dir = try Io.Dir.cwd().openDir(io, project_path, .{});
     defer dir.close(io);
     const config = try config_file.load(arena, io, dir, given.config);
     const settings = config.mutateSettings(caller);
@@ -185,70 +211,77 @@ pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8, caller
     const percent_min = settings.caught_mutants_percent_min orelse 0;
     if (percent_min > 100) std.process.fatal("caught_mutants_percent_min is {d}, over 100", .{percent_min});
 
-    // The flags apply again on top of the file, so that they override it.
-    var start: Options = .{
-        .root = config.project.root_source_file orelse "",
+    var options: Options = .{
+        .dir = project_path,
+        .config = given.config,
+        .root = given.positional.root orelse config.project.root_source_file orelse "",
         .test_step = config.project.test_step_name,
         .excluded = config.project.excluded_paths,
-        .work = settings.work_directory_path,
-        .since = if (since.len > 0) since else null,
+        .work = given.work orelse settings.work_directory_path,
+        .since = given.since orelse if (since.len > 0) since else null,
         .caught_percent_min = percent_min,
-        .one_per_line = settings.one_mutant_per_line_max,
-        .jobs = settings.parallel_process_count orelse 0,
-        .builds = settings.parallel_build_count orelse 0,
-        .memory = settings.memory_megabytes_max orelse 0,
-        .build_timeout = settings.build_timeout_seconds orelse 0,
-        .optimize = @tagName(settings.build_optimize_mode),
+        .one_per_line = given.one_per_line or settings.one_mutant_per_line_max,
+        .jobs = given.jobs orelse settings.parallel_process_count orelse 0,
+        .builds = given.builds orelse settings.parallel_build_count orelse 0,
+        .memory = given.memory orelse settings.memory_megabytes_max orelse 0,
+        .build_timeout = given.build_timeout orelse settings.build_timeout_seconds orelse 0,
+        .optimize = given.optimize orelse @tagName(settings.build_optimize_mode),
+        .zig = given.zig orelse "zig",
+        .list = given.list,
+        .alone = given.alone,
+        .all_tests = given.all_tests,
+        .order = given.order,
+        .exec = given.exec,
     };
     // A `--src` flag replaces the paths of the file, and does not add to them.
-    if (given.sources.items.len == 0) try start.sources.appendSlice(arena, settings.source_paths_to_mutate);
+    const sources = if (given.src.len == 0) settings.source_paths_to_mutate else given.src;
+    try options.sources.appendSlice(arena, sources);
+    try options.package_paths.appendSlice(arena, given.package_path);
+    try options.only.appendSlice(arena, given.only);
+    for (given.module) |value| {
+        const cut = std.mem.findScalar(u8, value, '=') orelse std.process.fatal("--module needs name=path", .{});
+        try options.modules.append(arena, .{ .name = value[0..cut], .path = value[cut + 1 ..] });
+    }
 
-    return readFlags(arena, args, start);
+    return options;
 }
 
 /// The flags of a user who is in a subdirectory, with their paths from the root of
 /// the project. With `--dir`, only that path changes: the others start there.
-pub fn rebaseArgs(
+pub fn rebaseFlags(
     arena: Allocator,
     io: Io,
     /// The directory where the user is, from the root. Empty at the root.
     from: []const u8,
-    args: []const [:0]const u8,
-) ![]const [:0]const u8 {
-    if (from.len == 0) return args;
+    given: Flags,
+) !Flags {
+    if (from.len == 0) return given;
 
-    var has_dir = false;
-    for (args) |arg| has_dir = has_dir or std.mem.eql(u8, arg, "--dir");
+    var result = given;
+    if (given.dir) |path| {
+        result.dir = try rebaseLine(arena, io, from, path);
 
-    const result = try arena.dupe([:0]const u8, args);
-    var flag: []const u8 = "";
-    var unused: Options = .{};
-    for (result) |*arg| {
-        const value_of = flag;
-        flag = "";
-        if (std.mem.startsWith(u8, arg.*, "--")) {
-            if (!parseSwitch(&unused, arg.*)) flag = arg.*;
-            continue;
-        }
-        const wanted = if (has_dir) std.mem.eql(u8, value_of, "--dir") else isPathFlag(value_of);
-        if (!wanted) continue;
-        const rebased = if (std.mem.eql(u8, value_of, "--module"))
-            try project_files.moduleFromStart(arena, io, from, arg.*)
-        else
-            try rebaseLine(arena, io, from, arg.*);
-        arg.* = try arena.dupeSentinel(u8, rebased, 0);
+        return result;
     }
+    if (given.positional.root) |path| result.positional.root = try rebaseLine(arena, io, from, path);
+    if (given.config) |path| result.config = try rebaseLine(arena, io, from, path);
+    if (given.work) |path| result.work = try rebaseLine(arena, io, from, path);
+    result.src = try rebaseLines(arena, io, from, given.src);
+    result.only = try rebaseLines(arena, io, from, given.only);
+    const modules = try arena.alloc([]const u8, given.module.len);
+    for (modules, given.module) |*module, value| {
+        module.* = try project_files.moduleFromStart(arena, io, from, value);
+    }
+    result.module = modules;
 
     return result;
 }
 
-/// True for the root file, which has no flag, and for each flag with a path.
-fn isPathFlag(flag: []const u8) bool {
-    for ([_][]const u8{ "", "--config", "--src", "--work", "--module", "--only" }) |name| {
-        if (std.mem.eql(u8, flag, name)) return true;
-    }
+fn rebaseLines(arena: Allocator, io: Io, from: []const u8, values: []const []const u8) ![]const []const u8 {
+    const result = try arena.alloc([]const u8, values.len);
+    for (result, values) |*rebased, value| rebased.* = try rebaseLine(arena, io, from, value);
 
-    return false;
+    return result;
 }
 
 /// Rebases a path, or the path of a `path:line`.
@@ -269,7 +302,7 @@ pub fn buildTimeMax(options: Options) Io.Duration {
 /// Sets each option that is still empty.
 fn complete(arena: Allocator, io: Io, parsed: Options) !Options {
     var options = parsed;
-    if (options.root.len == 0) std.process.fatal("{s}", .{usage});
+    if (options.root.len == 0) std.process.fatal("give the root file, such as src/root.zig", .{});
     if (options.sources.items.len == 0) try addPackageSources(arena, io, &options);
     if (options.sources.items.len == 0) try options.sources.append(arena, "src");
     if (options.jobs == 0) options.jobs = std.Thread.getCpuCount() catch 1;
@@ -290,66 +323,6 @@ fn addPackageSources(arena: Allocator, io: Io, options: *Options) !void {
             if (stat.kind != .directory) continue;
         }
         try options.sources.append(arena, path);
-    }
-}
-
-/// `start` with the flags of `args` on top.
-fn readFlags(arena: Allocator, args: []const [:0]const u8, start: Options) !Options {
-    var options = start;
-    var i: usize = 1;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (!std.mem.startsWith(u8, arg, "--")) {
-            options.root = arg;
-        } else if (parseSwitch(&options, arg)) {
-            continue;
-        } else {
-            i += 1;
-            if (i == args.len) std.process.fatal("{s} needs a value\n{s}", .{ arg, usage });
-            try parseValue(arena, &options, arg, args[i]);
-        }
-    }
-
-    return options;
-}
-
-fn parseSwitch(options: *Options, arg: []const u8) bool {
-    const Name = enum { @"--list", @"--all-tests", @"--exec", @"--one-per-line", @"--alone" };
-
-    switch (std.meta.stringToEnum(Name, arg) orelse return false) {
-        .@"--list" => options.list = true,
-        .@"--all-tests" => options.all_tests = true,
-        .@"--exec" => options.exec = true,
-        .@"--one-per-line" => options.one_per_line = true,
-        .@"--alone" => options.alone = true,
-    }
-
-    return true;
-}
-
-fn parseValue(arena: Allocator, options: *Options, arg: []const u8, value: []const u8) !void {
-    const Name = enum { @"--dir", @"--config", @"--src", @"--package-path", @"--module", @"--work", @"--jobs", @"--builds", @"--memory", @"--build-timeout", @"--optimize", @"--zig", @"--order", @"--since", @"--only" };
-    const name = std.meta.stringToEnum(Name, arg) orelse std.process.fatal("unknown option {s}\n{s}", .{ arg, usage });
-
-    switch (name) {
-        .@"--dir" => options.dir = value,
-        .@"--config" => options.config = value,
-        .@"--src" => try options.sources.append(arena, value),
-        .@"--package-path" => try options.package_paths.append(arena, value),
-        .@"--module" => {
-            const cut = std.mem.findScalar(u8, value, '=') orelse std.process.fatal("--module needs name=path", .{});
-            try options.modules.append(arena, .{ .name = value[0..cut], .path = value[cut + 1 ..] });
-        },
-        .@"--work" => options.work = value,
-        .@"--jobs" => options.jobs = try std.fmt.parseInt(usize, value, 10),
-        .@"--builds" => options.builds = try std.fmt.parseInt(usize, value, 10),
-        .@"--memory" => options.memory = try std.fmt.parseInt(u64, value, 10),
-        .@"--build-timeout" => options.build_timeout = try std.fmt.parseInt(u64, value, 10),
-        .@"--optimize" => options.optimize = value,
-        .@"--since" => options.since = value,
-        .@"--only" => try options.only.append(arena, value),
-        .@"--zig" => options.zig = value,
-        .@"--order" => options.order = std.meta.stringToEnum(Order, value) orelse std.process.fatal("{s}", .{usage}),
     }
 }
 
@@ -607,6 +580,7 @@ fn isMutable(io: Io, root: Io.Dir, path: []const u8) bool {
     const name = std.fs.path.basename(path);
 
     return !std.mem.endsWith(u8, name, "_test.zig") and !std.mem.endsWith(u8, name, "_tests.zig") and
+        !std.mem.endsWith(u8, name, "_bench.zig") and
         !std.mem.eql(u8, name, "build.zig");
 }
 

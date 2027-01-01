@@ -2,15 +2,15 @@
 // declaration is a file in it.
 
 import { describe } from "../lib/describe";
-import { readEnv } from "../lib/env";
 import { examples } from "../lib/examples";
+import { isDirectory, look, members } from "../lib/kinds";
 import { marks, visited } from "../lib/marks";
 import { type Entry, type Model, parse, search } from "../lib/model";
 import { quit } from "../lib/quit";
 import { THEMES, saveTheme } from "../lib/themes";
 import * as zig from "../lib/zig";
 import * as a from "./ansi";
-import { about, fishFunction, fishHelp, row, section, title } from "./help";
+import { row, section, title } from "./help";
 
 export type Shell = {
 	model: Model;
@@ -21,18 +21,15 @@ export type Shell = {
 	cd: (path: string) => void;
 	clear: () => void;
 	exit: () => void;
+	/** Shows a name in the editor. False when there is no room for one. */
+	open: (path: string) => boolean;
 	/** Opens the docs reader at a name. */
 	docs: (path: string) => void;
 };
 
 const LINES_MAX = 60;
-const FOLDER = "\u{f024b}";
-const ZIG = "\u{e8ef}";
 
 export const root = (model: Model) => model.entries[0].path;
-
-const isDirectory = (model: Model, item: Entry) =>
-	item.kind === "module" || item.kind === "type" || model.children.has(item.path);
 
 /** The declaration of a name: from here, from the top, or else none. */
 export function resolve(model: Model, cwd: string, name = ""): Entry | undefined {
@@ -51,26 +48,41 @@ export function resolve(model: Model, cwd: string, name = ""): Entry | undefined
 	);
 }
 
-/** A name with its icon. Selecting it goes in or prints it. */
+/** A name with its icon. A click goes in, or opens it. */
 function named(model: Model, item: Entry, text = item.name) {
 	const directory = isDirectory(model, item);
-	const shown = directory ? a.bold(a.blue(`${FOLDER} ${text}`)) : `${a.yellow(ZIG)} ${text}`;
-	return a.link(shown, `run:${directory ? "cd" : "cat"} ${item.path}`);
+	const { icon, ansi } = look(item);
+	const name = directory ? `${a.bold(a.paint(ansi)(text))}${a.grey("/")}` : a.paint(ansi)(text);
+	const uri = directory ? `dir:${item.path}` : `run:cat ${item.path}`;
+	return a.link(`${a.paint(ansi)(icon)} ${name}`, uri);
 }
 
-// As `eza -l`, which your `ls` is.
+/** As `eza -l`, which your `ls` is. A narrow window has the counts and names only. */
 function ls(shell: Shell, name: string) {
 	const item = resolve(shell.model, shell.cwd, name);
 	if (!item) return a.red(`ls: ${name}: no such name`);
 	const found = shell.model.children.get(item.path) ?? [item];
-	const wide = Math.max(...found.map((each) => each.name.length)) + 2;
+	const narrow = shell.size < 72;
+	const wide = Math.max(4, ...found.map((each) => each.name.length)) + 5;
+	const count = (each: Entry) => {
+		const size = members(shell.model, each).length;
+		return size ? a.bold(a.green(String(size).padStart(4))) : a.grey("   -");
+	};
 	const rows = found.map((each) => {
-		const kind = a.grey(each.kind.padEnd(8));
-		const summary = a.cut(each.summary, shell.size - wide - 12);
-		return `${kind} ${a.pad(named(shell.model, each), wide + 2)}${a.grey(summary)}`;
+		if (narrow) return `${count(each)}  ${named(shell.model, each)}`;
+		const kind = a.paint(look(each).ansi)(each.kind.padEnd(8));
+		const summary = a.cut(each.summary, shell.size - wide - 18);
+		return `${kind}  ${count(each)}  ${a.pad(named(shell.model, each), wide)}${a.grey(summary)}`;
 	});
-	const head = [a.underline("Kind"), a.pad(a.underline("Name"), wide + 2), a.underline("About")];
-	return [`${head[0]}     ${head[1]}${head[2]}`, ...rows].join("\n");
+	const head = (text: string) => a.underline(a.yellow(text));
+	const heads = narrow
+		? `${head("Items")} ${head("Name")}`
+		: `${a.pad(head("Kind"), 10)}${head("Items")} ${a.pad(head("Name"), wide)}${head("About")}`;
+	const counts = new Map<string, number>();
+	for (const each of found) counts.set(each.kind, (counts.get(each.kind) ?? 0) + 1);
+	const total = [...counts].map(([kind, n]) => `${n} ${kind}${n === 1 || kind === "errors" ? "" : "s"}`).join(", ");
+	const hidden = narrow ? ". Widen for more." : "";
+	return [heads, ...rows, a.grey(a.cut(`${total}${hidden}`, shell.size))].join("\n");
 }
 
 function tree(shell: Shell, name: string) {
@@ -191,7 +203,15 @@ export const SHELL: Record<string, Command> = {
 	},
 	tree: { use: "tree [dir]", about: "Show the directories, two deep.", example: "tree Io", run: tree },
 	pwd: { use: "pwd", about: "Show where you are.", example: "pwd", run: (shell) => shell.cwd },
-	cat: { use: "cat name", about: "Print the comment of a name.", example: "cat fmt.parseBool", run: (s, v) => part(s, "cat", v) },
+	cat: {
+		use: "cat name",
+		about: "Open it in the editor beside you.",
+		example: "cat Io",
+		run(shell, name) {
+			const item = name ? resolve(shell.model, shell.cwd, name) : undefined;
+			return item && shell.open(item.path) ? "" : part(shell, "cat", name);
+		},
+	},
 	sig: { use: "sig name", about: "Print the signature.", example: "sig fmt.parseBool", run: (s, v) => part(s, "sig", v) },
 	example: { use: "example name", about: "Print the examples.", example: "example math.Histogram", run: (s, v) => part(s, "example", v) },
 	src: { use: "src name", about: "Print the source.", example: "src fmt.parseBool", run: (s, v) => part(s, "src", v) },
@@ -254,26 +274,82 @@ const SECTIONS: [string, string[]][] = [
 	["SCREEN", ["theme", "help", "clear", "exit", "quit"]],
 ];
 
-const KEYS: [string, string][] = [
-	["tab", "complete a command or a name"],
-	["→", "take the grey suggestion"],
-	["↑ ctrl-r", "search your history"],
-	["ctrl-l", "empty the screen"],
-	["`", "open or close this terminal"],
+/** What `help keys` prints: each key and each use of the pointer. */
+const KEYS: [string, [string, string][]][] = [
+	[
+		"THE LINE",
+		[
+			["tab, shift-tab", "complete a command or a name, and go through the choices"],
+			["→ or ctrl-e", "take the grey suggestion, or go to the end"],
+			["ctrl-a", "go to the start"],
+			["alt-← alt-→", "go one word back or on"],
+			["ctrl-w", "delete the word before the cursor"],
+			["ctrl-u, ctrl-k", "delete all before or after the cursor"],
+			["ctrl-c", "leave the line"],
+		],
+	],
+	[
+		"HISTORY",
+		[
+			["↑ or ctrl-r", "search the commands that you typed"],
+			["enter", "run the selected command"],
+			["tab", "put it on the line, to change it"],
+		],
+	],
+	[
+		"THE WINDOW",
+		[
+			["cmd + and cmd -", "make the text larger or smaller"],
+			["cmd 0", "go back to the first size"],
+			["ctrl-l", "empty the screen"],
+			["cmd-k", "search all names"],
+			["esc or `", "close the editor, or the drop-down"],
+		],
+	],
+	[
+		"THE POINTER",
+		[
+			["hover a folder", "see what is in it"],
+			["click a folder", "go in, and show it beside the terminal"],
+			["cmd-click", "open it in the editor"],
+			["drag an edge", "change the size of the window"],
+		],
+	],
+	[
+		"THE EDITOR",
+		[
+			["j k, d u", "one line, or half a screen, down and up"],
+			["g G", "go to the top or the end"],
+			["q or esc", "close it"],
+		],
+	],
+	[
+		"THE DOCS READER",
+		[
+			["j k", "next file, last file"],
+			["/", "find a name"],
+			["[ ]", "back and on"],
+			["m", "save the name"],
+			["esc, q", "back, quit"],
+		],
+	],
 ];
 
-/** `help`, or the help of one command or of one of your fish functions. */
+/** `help`, `help keys`, or the help of one command. */
 function help(shell: Shell, name: string): string {
 	const size = Math.min(shell.size, 110);
 	const run = (line: string, text = line) => a.link(a.cyan(text), `run:${line}`);
+	if (name === "keys") {
+		const out = [title("keys", "what each key and click does")];
+		for (const [heading, keys] of KEYS)
+			out.push(section(heading), ...keys.map(([key, text]) => row(a.red(key), text, size, 18)));
+		return out.join("\n");
+	}
 	if (name) {
 		const own = ALIASES[name] ?? name;
-		if (Object.hasOwn(SHELL, own)) {
-			const { use, about: text, example } = SHELL[own];
-			return [title(own, text), section("USAGE"), `  ${a.cyan(use)}`, section("EXAMPLE"), `  ${run(example)}`].join("\n");
-		}
-		const fish = fishFunction(name);
-		return fish ? fishHelp(fish, size) : a.red(`help: ${name}: no help for this name`);
+		if (!Object.hasOwn(SHELL, own)) return a.red(`help: ${name}: no help for this name`);
+		const { use, about: text, example } = SHELL[own];
+		return [title(own, text), section("USAGE"), `  ${a.cyan(use)}`, section("EXAMPLE"), `  ${run(example)}`].join("\n");
 	}
 	const out = [title(root(shell.model), "read the API as you use your shell")];
 	for (const [heading, names] of SECTIONS) {
@@ -284,31 +360,18 @@ function help(shell: Shell, name: string): string {
 			out.push(row(run(`help ${each}`, use), a.pad(text, 44) + more, size));
 		}
 	}
-	out.push(section("KEYS"), ...KEYS.map(([key, text]) => row(a.red(key), text, size)));
-	// Not the ones of fish itself and of the plugins.
-	const own = readEnv()
-		.functions.filter((each) => !/^(fish_|fisher$|sponge_)/.test(each.name))
-		.sort((x, y) => x.name.localeCompare(y.name));
-	if (own.length) {
-		out.push(section("YOUR FISH FUNCTIONS"));
-		out.push(...own.map((each) => row(run(`help ${each.name}`, each.name), about(each), size)));
-	}
+	out.push(`\n${a.grey("For the keys and the pointer:")} ${run("help keys")}`);
 	return out.join("\n");
 }
 
-/** Whether the first word of a line is a command here or in the reader's shell. */
-export const isCommand = (name: string) =>
-	Object.hasOwn(SHELL, ALIASES[name] ?? name) || !!fishFunction(name);
+/** Whether the first word of a line is a command here. */
+export const isCommand = (name: string) => Object.hasOwn(SHELL, ALIASES[name] ?? name);
 
 export function execute(shell: Shell, line: string): string {
 	const [typed, ...rest] = line.trim().split(/\s+/);
 	if (!typed) return "";
 	const name = ALIASES[typed] ?? typed;
-	if (!Object.hasOwn(SHELL, name)) {
-		const fish = fishFunction(typed);
-		if (!fish) return `fish: Unknown command: ${typed}`;
-		return `${a.grey("This page cannot run your shell. Here is its help:")}\n\n${fishHelp(fish, shell.size)}`;
-	}
+	if (!Object.hasOwn(SHELL, name)) return `fish: Unknown command: ${typed}`;
 	// `toolsx docs fmt` is `docs fmt`.
 	if (typed === "toolsx" && rest[0] === "docs") rest.shift();
 	if (rest.includes("-h") || rest.includes("--help")) return help(shell, name);
@@ -327,8 +390,7 @@ export function complete(model: Model, cwd: string, line: string) {
 	let choices: string[];
 	if (!words.length) choices = Object.keys(SHELL);
 	else if (words[0] === "theme") choices = THEMES;
-	else if (words[0] === "help")
-		choices = [...Object.keys(SHELL), ...readEnv().functions.map((each) => each.name)];
+	else if (words[0] === "help") choices = [...Object.keys(SHELL), "keys"];
 	else choices = (model.children.get(directory ?? "") ?? []).map((item) => item.name);
 	const typed = start.slice(slash).toLowerCase();
 	const found = choices.filter((word) => word.toLowerCase().startsWith(typed));

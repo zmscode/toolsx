@@ -18,7 +18,7 @@ const all_checks = [_]Check{ .lint, .tests };
 const names_listed = "lint, tests, mutate and docs";
 
 /// The flags of `toolsx check`.
-const CheckFlags = struct {
+pub const CheckFlags = struct {
     /// The `zig build` step that runs the tests, instead of the one in `toolsx.zon`.
     step: ?[]const u8 = null,
     positional: struct { checks: []const []const u8 = &.{} },
@@ -28,16 +28,14 @@ const CheckFlags = struct {
 };
 
 /// Runs the checks. Returns 1 when one failed.
-pub fn run(context: commands.Context, args: []const [:0]const u8) !u8 {
+pub fn run(context: commands.Context, parsed: CheckFlags, build: []const [:0]const u8) !u8 {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
-    const split = commands.splitAtDashes(args);
-    const parsed = commands.parseFlags(CheckFlags, context, "toolsx check", split.own);
     const config = try config_file.load(arena, io, .cwd(), null);
     var runner: Runner = .{
         .context = context,
         .step = parsed.step orelse config.project.test_step_name,
-        .extra = split.build,
+        .extra = build,
     };
 
     var failed: std.ArrayList([]const u8) = .empty;
@@ -87,7 +85,7 @@ const Runner = struct {
 
     fn passes(runner: *Runner, check: Check) !bool {
         switch (check) {
-            .lint => return try commands.lint(runner.context, &.{}, .check) == 0,
+            .lint => return try commands.lint(runner.context, .{ .positional = .{} }, .check) == 0,
             .mutate => return runner.passesMutate(),
             .tests => return commands.judgeTests(runner.context, try runner.build()),
             .docs => return try commands.docsCheck(runner.context, null, .check) == 0,
@@ -105,7 +103,7 @@ const Runner = struct {
             }
         }
 
-        return try commands.mutate(runner.context, &.{}, .check, built) == 0;
+        return try commands.mutate(runner.context, .{ .positional = .{} }, .check, built) == 0;
     }
 
     fn build(runner: *Runner) !zig_build.Result {

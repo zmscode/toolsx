@@ -17,15 +17,27 @@ only the colours.
 - **Terminal.** The first page is a window with a real terminal
   ([xterm.js](https://xtermjs.org/)), and `` ` `` opens it on each other
   page. A module or a type is a directory: `ls`, `cd`, `tree` and `pwd` move in
-  them. `cat`, `sig`, `example` and `src` print a declaration, `man` opens its
-  page, and `grep` finds lines in the source. `help` lists the commands. The
-  red button of the window stops the server.
+  them. `cat` opens a declaration in the editor. `sig`, `example` and `src` print
+  one, `man` opens its page, and `grep` finds lines in the source. `help` lists
+  the commands, and `help keys` lists the keys and what a click does. The red
+  button of the window stops the server.
+- **Folders.** Put the pointer on a folder of `ls` to see what is in it. Click it
+  to go in and to show it in the editor. `⌘`-click opens it in the editor only.
+- **Editor.** It opens beside the terminal, which then is a tall sidebar at the
+  left. It has a tree of the project, the source of a name and the `.md` file of a
+  module. It does not change files. `/` filters the names, `?` shows its keys, and
+  `q` or `Esc` closes it. In a narrow window,
+  `cat` prints the comment in the terminal.
+- **Zoom.** `⌘+`, `⌘-` and `⌘0` change the size of the text in the terminal, the
+  reader and the editor.
 - **Your shell.** The prompt has your user name, the directory, the branch and
   the version of Zig. `↑` or `Ctrl+R` searches the commands that you typed in
-  the terminal, and a grey suggestion comes from them. The page cannot run a
-  fish function, but `help <name>` shows its help. The server reads the names and
-  the `__help_` lines from `~/.config/fish/functions`, and gives them only to a
-  page at this computer.
+  the terminal, and a grey suggestion comes from them. The server gives the user
+  name and the branch only to a page at this computer.
+- **Motion.** The first window powers on and prints a boot log, one time in each
+  tab. A key or a click ends the log. Output prints line by line, and a key shows
+  the rest at once. A beam draws the reader, and its headings start as signs.
+  Nothing moves when the system asks for less motion.
 
 - **Keys.** The keys of `less`: `j`, `k`, `d`, `u`, `f`, `b`, `g` and `G`.
   Press `h` or `?` for all keys and commands.
@@ -84,6 +96,7 @@ shows the docs as a page. `docs fmt` opens one module.
   the name.
 - **On this page** lists the headings of the page. **Saved** lists the names that
   you saved.
+- The bar at the bottom shows how far down the page you are.
 
 | Key            | Action                           |
 | -------------- | -------------------------------- |

@@ -2,20 +2,31 @@
 
 const std = @import("std");
 const Io = std.Io;
+const stdx = @import("stdx");
+const data = @import("export.zig");
 const report = @import("report.zig");
 const stats = @import("stats.zig");
 const style = @import("../style.zig");
 
+/// The form of the output.
+pub const Format = @import("config.zig").Format;
 /// The column that sorts the rows.
 pub const Order = stats.Order;
 /// The rows that the report shows without `--top`.
 pub const top_default = report.top_default;
+/// The share below which a path is hidden without `--hide-below`, in percent.
+pub const hide_below_default = report.hide_below_default;
 
 /// What the command shows.
 pub const Options = struct {
     order: Order = .self,
+    /// The form of the output. `.json` and `.zon` hold everything, so they do
+    /// not use `top` and `hide_below`.
+    format: Format = .text,
     /// The most rows. 0 is all of them.
     top: usize = top_default,
+    /// The share below which a path is hidden, in percent.
+    hide_below: f64 = hide_below_default,
 };
 
 /// Reads the file at `path` and writes its summary to standard output. Writes the
@@ -41,7 +52,11 @@ pub fn run(
 
     var buffer: [4096]u8 = undefined;
     var stdout = Io.File.stdout().writerStreaming(io, &buffer);
-    try report.write(.{ .writer = &stdout.interface, .mode = color.out }, summary, .{ .top = options.top });
+    if (options.format == .text) {
+        try writeReport(io, .{ .writer = &stdout.interface, .mode = color.out }, summary, options);
+    } else {
+        try data.write(arena, &stdout.interface, options.format, summary);
+    }
     try stdout.interface.flush();
 
     var stderr = Io.File.stderr().writerStreaming(io, &buffer);
@@ -49,6 +64,17 @@ pub fn run(
     try stderr.interface.flush();
 
     return 0;
+}
+
+fn writeReport(io: Io, terminal: Io.Terminal, summary: stats.Summary, options: Options) !void {
+    // A pipe has no window, so it gets the usual size.
+    const window = try stdx.Io.Terminal.windowSizeOr(io, .stdout(), .standard);
+
+    try report.write(terminal, summary, .{
+        .top = options.top,
+        .hide_below = options.hide_below,
+        .width = std.math.clamp(window.columns, report.width_min, report.width_max),
+    });
 }
 
 fn readFile(arena: std.mem.Allocator, io: Io, path: []const u8) !stats.Summary {
@@ -72,6 +98,7 @@ fn describe(err: anyerror) []const u8 {
         error.ValueTooLong => "a name, path or number is too long",
         error.TooManySpans => "it has too many different spans",
         error.TooManyThreads => "it has too many threads",
+        error.TooManyCounters => "it has too many different counters",
         else => @errorName(err),
     };
 }
@@ -94,6 +121,7 @@ pub fn writeWarnings(terminal: Io.Terminal, summary: stats.Summary) !void {
         .{ .count = skipped.overlapping, .text = "spans were skipped: they end after the span around them" },
         .{ .count = skipped.too_deep, .text = "spans were skipped: they are too deep" },
         .{ .count = skipped.other_phase, .text = "events were skipped: their ph is not supported" },
+        .{ .count = summary.paths_cut, .text = "spans have no path of their own: there are too many paths" },
         .{ .count = summary.mixed_threads, .text = "threads have B and X events, so self time can be high" },
     };
     for (lost) |warning| {
@@ -104,5 +132,6 @@ pub fn writeWarnings(terminal: Io.Terminal, summary: stats.Summary) !void {
 }
 
 test {
+    _ = @import("export.zig");
     _ = @import("tests/trace_test.zig");
 }

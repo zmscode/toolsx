@@ -26,6 +26,17 @@ test "a setting that the file leaves out keeps its default" {
     );
 }
 
+test "the output of trace can be JSON or ZON" {
+    try expectConfig(
+        .{ .tools = .{ .trace = .{ .output_format = .zon } } },
+        ".{ .tools = .{ .trace = .{ .output_format = .zon } } }",
+    );
+    try expectConfig(
+        .{ .tools = .{ .trace = .{ .output_format = .json } } },
+        ".{ .tools = .{ .trace = .{ .output_format = .json } } }",
+    );
+}
+
 test "check changes only the settings that its override gives" {
     const source =
         \\.{ .tools = .{

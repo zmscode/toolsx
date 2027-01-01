@@ -91,8 +91,8 @@ pub fn printUsage(terminal: Terminal, text: []const u8) Terminal.SetColorError!v
 }
 
 fn printUsageLine(terminal: Terminal, line: []const u8) Terminal.SetColorError!void {
-    if (std.mem.cutPrefix(u8, line, "usage:")) |rest| {
-        try print(terminal, .heading, "usage:", .{});
+    if (std.mem.cutPrefix(u8, line, "Usage:")) |rest| {
+        try print(terminal, .heading, "Usage:", .{});
 
         return terminal.writer.writeAll(rest);
     }

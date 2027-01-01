@@ -181,6 +181,179 @@ test "text that ends a list too early is an error, and not a crash" {
     }
 }
 
+/// Checks the chains of `summary`, in the order of the tree.
+fn expectPaths(summary: stats.Summary, expected: []const struct { []const u8, u32, u64, u64 }) !void {
+    try testing.expectEqual(expected.len, summary.paths.len);
+    for (expected, summary.paths) |want, path| {
+        try testing.expectEqualStrings(want[0], path.name);
+        try testing.expectEqual(want[1], path.depth);
+        try testing.expectEqual(want[2], path.total_ns);
+        try testing.expectEqual(want[3], path.self_ns);
+    }
+}
+
+test "paths keep the same span apart under each parent, on all threads" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const summary = try readEvents(arena.allocator(), event("B", "load", "0", "1") ++ "," ++
+        event("B", "parse", "1", "1") ++ "," ++ event("E", "parse", "3", "1") ++ "," ++
+        event("E", "load", "4", "1") ++ "," ++ event("B", "save", "4", "1") ++ "," ++
+        event("B", "parse", "5", "1") ++ "," ++ event("E", "parse", "11", "1") ++ "," ++
+        event("E", "save", "12", "1") ++ "," ++ event("B", "load", "0", "2") ++ "," ++
+        event("E", "load", "1", "2"));
+
+    try expectPaths(summary, &.{
+        .{ "save", 0, 8000, 2000 },
+        .{ "parse", 1, 6000, 6000 },
+        .{ "load", 0, 5000, 3000 },
+        .{ "parse", 1, 2000, 2000 },
+    });
+}
+
+test "recursion is one path, through other spans too" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const summary = try readEvents(arena.allocator(), event("B", "walk", "0", "1") ++ "," ++
+        event("B", "visit", "1", "1") ++ "," ++ event("B", "walk", "2", "1") ++ "," ++
+        event("B", "visit", "3", "1") ++ "," ++ event("E", "visit", "5", "1") ++ "," ++
+        event("E", "walk", "6", "1") ++ "," ++ event("E", "visit", "8", "1") ++ "," ++
+        event("E", "walk", "10", "1"));
+
+    try expectPaths(summary, &.{ .{ "walk", 0, 10000, 5000 }, .{ "visit", 1, 7000, 5000 } });
+    try testing.expect(summary.paths[0].recursive);
+}
+
+test "a path with no end has the time of the paths inside it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const summary = try readEvents(arena.allocator(), event("B", "open", "0", "1") ++ "," ++
+        event("B", "child", "1", "1") ++ "," ++ event("E", "child", "3", "1"));
+
+    try expectPaths(summary, &.{ .{ "open", 0, 2000, 0 }, .{ "child", 1, 2000, 2000 } });
+}
+
+test "complete events have paths too" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const summary = try read(arena.allocator(),
+        \\[{"ph":"X","name":"inner","ts":2,"dur":3,"tid":1},
+        \\{"ph":"X","name":"outer","ts":0,"dur":10,"tid":1}]
+    );
+
+    try expectPaths(summary, &.{ .{ "outer", 0, 10000, 7000 }, .{ "inner", 1, 3000, 3000 } });
+}
+
+test "the report shows the paths as a tree, without the small ones" {
+    var buffer: [4096]u8 = undefined;
+    var writer: Io.Writer = .fixed(&buffer);
+    var rows = [_]stats.Row{.{ .name = "a", .file = null, .line = 0, .count = 1, .self_ns = 1000 }};
+    try report.write(.{ .writer = &writer, .mode = .no_color }, .{
+        .rows = &rows,
+        .thread_count = 1,
+        .paths = &.{
+            .{ .name = "a", .file = "m.zig", .line = 3, .depth = 0, .total_ns = 1000, .self_ns = 400 },
+            .{ .name = "b", .file = null, .line = 0, .depth = 1, .total_ns = 600, .self_ns = 595 },
+            .{ .name = "c", .file = null, .line = 0, .depth = 2, .total_ns = 5, .self_ns = 5 },
+        },
+    }, .{});
+
+    const text = writer.buffered();
+    try testing.expect(std.mem.find(u8, text,
+        \\total%  self%      total  path
+        \\100.0%  40.0%    1.0 µs  a  m.zig:3
+        \\ 60.0%  59.5%    600 ns  └─ b
+        \\1 paths are hidden. Show more with --hide-below=0 --top=0
+    ) != null);
+}
+
+/// A counter event with `args`.
+inline fn counterEvent(comptime name: []const u8, comptime ts: []const u8, comptime tid: []const u8, comptime args: []const u8) []const u8 {
+    return "{\"ph\":\"C\",\"name\":\"" ++ name ++ "\",\"ts\":" ++ ts ++
+        ",\"pid\":1,\"tid\":" ++ tid ++ ",\"args\":" ++ args ++ "}";
+}
+
+test "a counter takes its start and end by time, from all threads" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // The file holds the events of one thread and then those of the next.
+    const summary = try readEvents(arena.allocator(), event("B", "load", "0", "1") ++ "," ++
+        counterEvent("heap", "2", "1", "{\"value\":900}") ++ "," ++
+        counterEvent("heap", "6", "1", "{\"value\":5}") ++ "," ++
+        event("E", "load", "9", "1") ++ "," ++
+        counterEvent("heap", "1", "2", "{\"value\":100}") ++ "," ++
+        counterEvent("heap", "4", "2", "{\"value\":900}"));
+
+    try testing.expectEqual(1, summary.counters.len);
+    const counter = summary.counters[0];
+    try testing.expectEqualStrings("heap", counter.name);
+    try testing.expectEqualStrings("", counter.series);
+    try testing.expectEqual(4, counter.sample_count);
+    try testing.expectEqual(100, counter.start);
+    try testing.expectEqual(5, counter.lowest);
+    try testing.expectEqual(900, counter.peak);
+    try testing.expectEqual(5, counter.end);
+    // The first of the two equal peaks.
+    try testing.expectEqual(2000, counter.peak_at_ns);
+    try testing.expectEqual(1, counter.peak_thread);
+    try testing.expectEqual(1, counter.peak_spans.len);
+    try testing.expectEqualStrings("load", counter.peak_spans[0]);
+}
+
+test "a peak tells the spans around it, the outermost first" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const summary = try readEvents(arena.allocator(), event("B", "outer", "0", "1") ++ "," ++
+        event("B", "inner", "1", "1") ++ "," ++ counterEvent("n", "2", "1", "{\"value\":1}") ++ "," ++
+        event("E", "inner", "3", "1") ++ "," ++ event("E", "outer", "4", "1"));
+
+    const spans = summary.counters[0].peak_spans;
+    try testing.expectEqual(2, spans.len);
+    try testing.expectEqualStrings("outer", spans[0]);
+    try testing.expectEqualStrings("inner", spans[1]);
+}
+
+test "each key of args is a counter, and a counter with no number is skipped" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const summary = try readEvents(arena.allocator(), counterEvent("io", "1", "1", "{\"write\":-2.5,\"read\":7}") ++ "," ++
+        counterEvent("io", "2", "1", "{\"read\":\"many\"}") ++ "," ++ counterEvent("io", "3", "1", "{}"));
+
+    try testing.expectEqual(2, summary.skipped.invalid);
+    try testing.expectEqual(2, summary.counters.len);
+    try testing.expectEqualStrings("read", summary.counters[0].series);
+    try testing.expectEqual(7, summary.counters[0].peak);
+    try testing.expectEqualStrings("write", summary.counters[1].series);
+    try testing.expectEqual(-2.5, summary.counters[1].peak);
+    // With no span, the times are from the first sample.
+    try testing.expectEqual(0, summary.counters[0].peak_at_ns);
+}
+
+test "the report shows the counters, also of a trace with no span" {
+    var buffer: [2048]u8 = undefined;
+    var writer: Io.Writer = .fixed(&buffer);
+    try report.write(.{ .writer = &writer, .mode = .no_color }, .{
+        .rows = &.{},
+        .thread_count = 1,
+        .counters = &.{.{
+            .name = "heap\x1b[2J",
+            .sample_count = 3,
+            .start = 10,
+            .lowest = 0,
+            .peak = 4096,
+            .end = 0,
+            .peak_at_ns = 1500,
+            .peak_thread = 4,
+            .peak_spans = &.{ "load", "parse" },
+        }},
+    }, .{});
+
+    const text = writer.buffered();
+    try testing.expect(std.mem.find(u8, text,
+        \\          10            0         4096            0         3  heap?[2J
+        \\    peak at +1.5 µs, thread 4, in load › parse
+    ) != null);
+}
+
 test "a file that is not a trace is an error" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -229,6 +402,8 @@ test "the line reader and the JSON reader give the same result" {
         try testing.expectEqual(stats.Skipped{}, summary.skipped);
         try expectRow(summary.rows[0], "a", 1, 8000, 6000, 8000);
         try expectRow(summary.rows[1], "b", 1, 2000, 2000, 2000);
+        try testing.expectEqual(9, summary.counters[0].peak);
+        try testing.expectEqual(1600, summary.counters[0].peak_at_ns);
         try testing.expectEqual(8000, summary.elapsed_ns);
         try testing.expectEqual(1000, summary.rows[1].longest_at_ns);
         try testing.expectEqual(8000, summary.threads[0].busy_ns);
@@ -313,18 +488,21 @@ test "the report shows shares, times and locations, and no control characters" {
         .rows = &rows,
         .thread_count = 1,
         .elapsed_ns = 4000,
-    }, .{ .top = 1 });
+    }, .{ .top = 1, .width = 72 });
 
     try testing.expectEqualStrings(
-        \\trace  4.0 µs elapsed · threads: 1 · spans: 3
+        \\╭─ toolsx trace ───────────────────────────────────────────────────────╮
+        \\│ 4.0 µs elapsed   threads: 1   spans: 3                               │
+        \\╰──────────────────────────────────────────────────────────────────────╯
         \\
-        \\ self%                  self     total     count      mean       max  span
-        \\ 75.0%  ███████▌      3.0 µs    3.0 µs         2    1.5 µs    2.0 µs  load?[2J  a.zig:7
+        \\─ spans ────────────────────────────────────────────────────────────────
+        \\ self%                    self     total     count      mean       max  span
+        \\ 75.0%  █████████···    3.0 µs    3.0 µs         2    1.5 µs    2.0 µs  load?[2J  a.zig:7
         \\1 more rows. Show all with --top=0
         \\
-        \\longest spans of the top rows, to find in a viewer
-        \\  load?[2J: 2.0 µs at +500 ns, thread 4
-        \\  save: 0 ns at +0 ns, thread 0
+        \\─ longest spans of the top rows, to find in a viewer ───────────────────
+        \\load?[2J    2.0 µs  at +500 ns, thread 4
+        \\save          0 ns  at +0 ns, thread 0
         \\
         \\Times are elapsed time, not CPU time. Self time includes the time that a span waits.
         \\

@@ -2,9 +2,23 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a flag of `toolsx mutate` takes its value with `=`, as in
+  `--jobs=4`, as the other commands do.
+- `toolsx` reads the whole command line with `stdx.flags`. The help text comes
+  from the flags, a wrong name gives the closest one, and
+  `--completions=fish` writes a completion file.
+
 ### Added
 
+- A counters section in `toolsx trace`: the start, lowest, peak and end value of
+  each counter, and the time, thread and spans of its peak.
 - `docs/ideas.md`, the list of ideas.
+- `toolsx bench` measures the functions of `bench/*_bench.zig` files
+  (`--functions`), compares with an earlier git or jj commit (`--since`,
+  `--pick`), measures the build (`--build`), writes JSON (`--json`) and keeps a
+  history. Runs stop when the mean is stable.
 - `docs --check` and `mutate` check the files of a `tests/` directory that holds
   `tests.zig`, except `_test.zig` files.
 - `toolsx callgraph`, which shows who calls what, recursive groups and functions
@@ -16,6 +30,12 @@
   between modules on the docs pages.
 - New docs pages in React and Tailwind, from `web/`. `toolsx` holds the built
   files, so a user needs no Bun. They replace the theme on the pages of Zig.
+- A coloured `toolsx trace` report with a summary box, titled parts, bars and a
+  tree, from `stdx.Io.Terminal`.
+- `toolsx trace --format=json` and `--format=zon` give the totals as data.
+  `.tools.trace.output_format` in `toolsx.zon` sets the default.
+- Hot paths in `toolsx trace`: the chains of spans that take the most time, as a
+  tree. `--hide-below` sets the smallest share.
 - `toolsx trace <file>`, which shows where the time of a trace file goes, such as
   one from `stdx.trace`: the share, self, total, mean and longest time of each
   span, and how busy each thread was. It reads damaged and cut files as far as
@@ -47,11 +67,16 @@
   keys of `less`, find in page, a `:` command line, link labels, marks, history
   an index from A to Z, and a terminal with `ls`, `cd`, `cat`, `grep` and `man`. The terminal is [xterm.js](https://xtermjs.org/), with
   a Nerd Font, and has a prompt with your
-  user name and branch, a search of its history, and the help of your fish
-  functions. The theme at the start is `0x96f`.
+  user name and branch, and a search of its history. The theme at the start is `0x96f`.
+- In the terminal of the docs pages, a preview of a folder at the pointer, an
+  editor with a file tree beside the terminal, `help keys`, and zoom with `⌘+`
+  and `⌘-`. `ls` shows an icon, a colour and a count for each name.
 - A reader for the docs, with the command `docs` in the terminal of the first
   page. It shows the `.md` file of a module as a page, and the docs of each name
   beside it.
+- Motion on the docs pages, for the feel of a computer. The window powers on
+  with a boot log, output prints line by line, and a beam draws the reader.
+  Nothing moves when the system asks for less motion.
 - The docs pages have a sidebar with a filter, tables for fields and parameters with
   default values, and examples with their explanation.
 - A theme list on the docs pages, with moss (dithered dot pictures), light, dark and eleven more themes.

@@ -29,12 +29,19 @@ toolsx check
 | `toolsx tests`  | Runs the tests, and fails when a [test never runs](src/tests/tests.md) |
 | `toolsx mutate` | Runs [mutation tests](src/mutate/mutate.md)                                        |
 | `toolsx docs`   | [Builds the API pages](src/docs/docs.md), serves them and opens them. `--check` finds missing doc comments |
-| `toolsx bench`  | [Times programs](src/bench/bench.md) and compares them                             |
+| `toolsx bench`  | [Measures](src/bench/bench.md) programs, functions and the build, and compares     |
 | `toolsx trace`  | [Shows the time of each span](src/trace/trace.md) of a trace file                  |
 | `toolsx callgraph` | [Shows who calls what](src/callgraph/callgraph.md), recursion and unused functions |
 | `toolsx init`   | Makes [`toolsx.zon`](#toolsxzon)                                                   |
 
-`toolsx <command> --help` shows the options of a command.
+`toolsx <command> --help` shows the options of a command. A value follows its flag
+with `=`, as in `--jobs=4`.
+
+For fish completions, run:
+
+```bash
+toolsx --completions=fish > ~/.config/fish/completions/toolsx.fish
+```
 
 On a terminal, `toolsx` colours its output. `NO_COLOR=1` turns colour off, and
 `CLICOLOR_FORCE=1` keeps it in a pipe or a file.
@@ -98,8 +105,9 @@ adds to this list.
 `.tools` holds a section for each tool: `.check`, `.lint` (see the
 [rules](src/lint/lint.md#config-file)), `.mutate` (see the
 [mutation settings](src/mutate/mutate.md#config-file)), `.docs` and `.bench` (see
-[bench](src/bench/bench.md#config-file)) and `.callgraph` (see
-[callgraph](src/callgraph/callgraph.md#config-file)).
+[bench](src/bench/bench.md#config-file)), `.callgraph` (see
+[callgraph](src/callgraph/callgraph.md#config-file)) and `.trace` (see
+[trace](src/trace/trace.md#json-and-zon-output)).
 
 In `check`, `lint` and `mutate` use their own section, which is
 `.same_as_standalone`. An `.override` replaces only the settings that it gives.

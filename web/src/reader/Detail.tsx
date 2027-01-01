@@ -1,7 +1,9 @@
 // All that the docs say about one name, in the panel at the right.
 
+import * as m from "motion/react-m";
 import { useMemo } from "react";
 import { Body } from "../components/Body";
+import { Decode } from "../fx/Decode";
 import { describe } from "../lib/describe";
 import type { Model } from "../lib/model";
 import * as zig from "../lib/zig";
@@ -32,9 +34,17 @@ export function Detail({ model, path, saved, onBack, onSave, onPage }: Props) {
 					{saved ? "★ Saved" : "☆ Save"}
 				</button>
 			</header>
-			{/* The key puts a new name at its top. */}
-			<div key={path} className="detail-body">
-				<h2>{path.slice(at + 1)}</h2>
+			{/* The key puts a new name at its top, and brings it in from the side. */}
+			<m.div
+				key={path}
+				className="detail-body"
+				initial={{ opacity: 0, x: 20 }}
+				animate={{ opacity: 1, x: 0 }}
+				transition={{ duration: 0.2, ease: "easeOut" }}
+			>
+				<h2>
+					<Decode text={path.slice(at + 1)} />
+				</h2>
 				<p className="detail-of">
 					{of ? of.kind : "name"} in <span className="mono">{path.slice(0, at)}</span>
 				</p>
@@ -53,7 +63,7 @@ export function Detail({ model, path, saved, onBack, onSave, onPage }: Props) {
 				<button className="detail-web" onClick={onPage}>
 					Open the web page
 				</button>
-			</div>
+			</m.div>
 		</div>
 	);
 }

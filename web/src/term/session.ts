@@ -1,14 +1,16 @@
 // One terminal for the whole visit: its screen stays while the page changes. It
 // edits the line as fish does, with colours, a suggestion and completion.
 
-import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { type IDecoration, Terminal } from "@xterm/xterm";
 import type { Model } from "../lib/model";
+import { zoom } from "../lib/zoom";
+import type { Point } from "../shell/Hover";
 import { keep, past } from "../lib/past";
 import * as a from "./ansi";
 import { type Search, draw, picked } from "./atuin";
 import { theme } from "./palette";
+import { print } from "./print";
 import { CHEVRON, prompt } from "./prompt";
 import { type Shell, complete, execute, isCommand, resolve, root } from "./shell";
 import { trail } from "./tail";
@@ -22,7 +24,10 @@ export const host = document.createElement("div");
 host.className = "term-host";
 
 let term: Terminal | undefined;
-const fit = new FitAddon();
+/** Writes the rest of the output, while it still comes in. */
+let hurry: (() => void) | undefined;
+/** The times at the right ends of the prompts. */
+let clocks: IDecoration[] = [];
 let model: Model;
 let cwd = "";
 let line = "";
@@ -33,19 +38,31 @@ let menu: { head: string; found: string[]; at: number } | undefined;
 let search: Search | undefined;
 /** The name that the docs reader shows, while it is open. */
 let reading: string | null = null;
+/** The name that the editor beside the terminal shows, while it is open. */
+let side: string | null = null;
+/** The directory of `ls` that the pointer is on. */
+let peek: Point | null = null;
+let dock = () => false;
+/** The size of the text at no zoom, in CSS pixels. */
+let size = 13;
 /** The last command, which the title of the window shows. */
 let ran = "";
 let closing = false;
 let onExit = () => {};
 let onState = (_: State) => {};
 
-export type State = { title: string; big: boolean; reading: string | null };
+export type State = {
+	title: string;
+	big: boolean;
+	reading: string | null;
+	side: string | null;
+	peek: Point | null;
+};
 
-/** `/Volumes/Code/zig/stdx` shows as `/V/C/z/stdx`, as fish titles a window. */
+/** `/Volumes/Code/zig/stdx` shows as `~/stdx`, which is short. */
 function folder() {
-	const parts = (readEnv().dir || root(model)).split("/");
-	const short = parts.map((part, at) => (at < parts.length - 1 ? part.slice(0, 1) : part));
-	return [short.join("/"), ...cwd.split(".").slice(1)].join("/");
+	const project = (readEnv().dir || root(model)).split("/").pop()!;
+	return ["~", project, ...cwd.split(".").slice(1)].join("/");
 }
 
 /** Tells the window its title: the program that runs, or the command and place. */
@@ -53,11 +70,37 @@ function tell() {
 	let title = `${line || ran} ${folder()}`.trim();
 	if (reading !== null) title = `docs ${reading}`;
 	else if (search) title = `atuin ${folder()}`;
-	onState({ title, big: reading !== null, reading });
+	onState({ title, big: reading !== null, reading, side, peek });
 }
 
 /** `stdx.fmt` shows as `stdx/fmt`. */
 const short = () => cwd.replaceAll(".", "/");
+
+/** What xterm keeps to itself, which `refit` needs. */
+type Renderer = {
+	dimensions: { css: { cell: { width: number; height: number } } };
+	_renderRows?: (start: number, end: number) => void;
+};
+
+const renderer = () => (term as unknown as { _core: { _renderService: Renderer } })._core._renderService;
+
+/**
+ * Draws now. A change of size empties the canvas, and xterm draws in the next
+ * frame. That empty frame shows as flicker.
+ */
+const paint = () => renderer()._renderRows?.(0, term!.rows - 1);
+
+/** Makes the grid fill its box, and draws it before the browser paints. */
+function refit() {
+	const cell = renderer().dimensions.css.cell;
+	if (!cell.width || !cell.height || !host.clientWidth || !host.clientHeight) return;
+	// All of the width: the scroll bar of xterm is over the text, as in macOS.
+	const cols = Math.max(20, Math.floor(host.clientWidth / cell.width));
+	const rows = Math.max(4, Math.floor(host.clientHeight / cell.height));
+	if (cols === term!.cols && rows === term!.rows) return;
+	term!.resize(cols, rows);
+	paint();
+}
 
 // A terminal in a new box can stay at an old scroll position, and does not move
 // from it. A change of its size, a drawing, and the change back make it measure
@@ -65,12 +108,43 @@ const short = () => cwd.replaceAll(".", "/");
 const toEnd = () => {
 	setTimeout(() => term!.resize(term!.cols, term!.rows - 1), 220);
 	setTimeout(() => {
-		fit.fit();
+		refit();
 		term!.scrollToBottom();
 	}, 320);
 };
 
-const write = (text: string) => term!.write(text.replaceAll("\n", "\r\n"));
+const write = (text: string, then?: () => void) => term!.write(text.replaceAll("\n", "\r\n"), then);
+
+/** The time of the prompt in the cursor's row: the `time` segment of starship. */
+function stamp(time: string, taken: number) {
+	// A round end and a space on each side of the time.
+	const cells = time.length + 4;
+	const marker = term!.registerMarker(0);
+	const clock = marker && term!.registerDecoration({ marker, anchor: "right", width: cells });
+	if (!clock) return;
+	clocks.push(clock);
+	clock.onRender((element) => {
+		element.classList.add("prompt-clock");
+		element.textContent = time;
+		// No room: the window is narrower than the prompt and the time.
+		if (taken + 1 + cells > term!.cols) element.style.display = "none";
+	});
+}
+
+/** Writes a prompt. Its time stays at the right edge on each size of the window. */
+function writePrompt() {
+	const head = prompt(short(), term!.cols);
+	const time = new Date().toLocaleTimeString("en-US");
+	write(head, () => stamp(time, a.width(head)));
+	write("\n");
+}
+
+/** Empties the screen, with the times on it. */
+function wipe() {
+	for (const clock of clocks) clock.dispose();
+	clocks = [];
+	term!.reset();
+}
 
 const suggestion = () =>
 	line && at === line.length
@@ -128,7 +202,7 @@ function ask() {
 	at = 0;
 	row = 0;
 	menu = undefined;
-	write(`${prompt(short(), term!.cols)}\n`);
+	writePrompt();
 	render();
 	tell();
 }
@@ -136,7 +210,50 @@ function ask() {
 /** The docs reader takes the window, and the keys. */
 function openDocs(path: string) {
 	reading = path;
+	side = null;
+	peek = null;
 	term!.blur();
+	tell();
+}
+
+/**
+ * Shows a name in the editor. At the first one, the terminal goes to the left as
+ * a sidebar, and lists its directory again at its new width.
+ */
+export function openSide(path: string) {
+	const first = side === null;
+	side = path;
+	peek = null;
+	tell();
+	if (!first) return;
+	closing = true;
+	setTimeout(() => {
+		closing = false;
+		refit();
+		hurry?.();
+		wipe();
+		writePrompt();
+		row = 0;
+		submit("ls", true);
+		term!.focus();
+	}, 340);
+}
+
+export function closeSide() {
+	side = null;
+	tell();
+	setTimeout(() => {
+		refit();
+		term!.focus();
+	}, 340);
+}
+
+/** `exit` closes the editor first, and then the terminal. */
+const leave = () => (side === null ? onExit() : closeSide());
+
+function point(next: Point | null) {
+	if (next?.path === peek?.path) return;
+	peek = next;
 	tell();
 }
 
@@ -157,20 +274,24 @@ export function closeDocs(page?: string) {
 	closing = true;
 	setTimeout(() => {
 		closing = false;
-		fit.fit();
+		refit();
 		ask();
 		if (host.isConnected) term!.focus();
 	}, 340);
 }
 
-function submit(next = line) {
+/** With `quiet`, the command does not go into the history. */
+function submit(next = line, quiet = false) {
+	hurry?.();
+	point(null);
 	line = next;
 	at = line.length;
 	render(true);
-	if (line.trim()) keep(line.trim(), cwd);
-	ran = line.trim();
+	if (line.trim() && !quiet) keep(line.trim(), cwd);
+	ran = quiet ? "" : line.trim();
 	let cleared = false;
 	let wanted = "";
+	let opened = "";
 	const shell: Shell = {
 		model,
 		cwd,
@@ -178,11 +299,18 @@ function submit(next = line) {
 		past: past().map((each) => each.line),
 		cd: (path) => {
 			cwd = path;
+			// The tree follows the terminal.
+			if (side !== null) side = path;
 		},
 		clear: () => {
 			cleared = true;
 		},
-		exit: onExit,
+		exit: leave,
+		open: (path) => {
+			if (!dock()) return false;
+			opened = path;
+			return true;
+		},
 		docs: (path) => {
 			wanted = path;
 		},
@@ -193,9 +321,15 @@ function submit(next = line) {
 		write("\n\n");
 		return openDocs(wanted);
 	}
-	if (cleared) term!.reset();
-	else write(`\n${out ? `${out}\n` : ""}\n`);
-	ask();
+	if (cleared) {
+		wipe();
+		return ask();
+	}
+	hurry = print(`\n${out ? `${out}\n` : ""}\n`, write, () => {
+		hurry = undefined;
+		ask();
+	});
+	if (opened) openSide(opened);
 }
 
 const set = (next: string, cursor = next.length) => {
@@ -260,6 +394,9 @@ const after = () => line.slice(at);
 function input(data: string) {
 	const key = data.replace("\x1bO", "\x1b[");
 	if (closing || reading !== null) return;
+	point(null);
+	// A key shows the rest of the output at once, and then acts.
+	hurry?.();
 	if (search) return searchKey(key);
 	if (key === "\t") return tab(false);
 	if (key === "\x1b[Z") return tab(true);
@@ -289,23 +426,30 @@ function input(data: string) {
 		return ask();
 	}
 	if (key === "\x0c") {
-		term!.reset();
-		write(`${prompt(short(), term!.cols)}\n`);
+		wipe();
+		writePrompt();
 		row = 0;
 		return render();
 	}
 	if (key === "\x12" || key === "\x1b[A") return openSearch();
-	if (!line && (key === "`" || key === "\x1b")) return onExit();
+	if (!line && (key === "`" || key === "\x1b")) return leave();
 	if (key.startsWith("\x1b")) return;
 	const text = key.replace(/[\x00-\x1f]/g, " ");
 	set(before() + text + after(), at + text.length);
 }
 
-function follow(uri: string) {
+function follow(uri: string, event: MouseEvent) {
 	const [kind, ...rest] = uri.split(":");
 	const value = rest.join(":");
 	if (kind === "page") location.hash = value;
-	else if (kind === "run" && !search) submit(value);
+	else if (search || closing) return;
+	else if (kind === "run") submit(value);
+	// A directory: `⌘` opens the editor, and a plain click also goes in.
+	else if (kind === "dir") {
+		if (event.metaKey || event.ctrlKey) return submit(`cat ${value}`);
+		submit(`cd ${value}`);
+		if (dock()) openSide(value);
+	}
 }
 
 async function start() {
@@ -317,7 +461,8 @@ async function start() {
 	]);
 	const pen = document.createElement("canvas").getContext("2d")!;
 	pen.font = `100px ${FONT}`;
-	const size = (CELL_WIDTH * 100) / pen.measureText("M").width;
+	size = (CELL_WIDTH * 100) / pen.measureText("M").width;
+	host.style.setProperty("--term-size", `${size * zoom()}px`);
 	const next = new Terminal({
 		allowTransparency: true,
 		allowProposedApi: true,
@@ -325,13 +470,19 @@ async function start() {
 		cursorWidth: 2,
 		cursorInactiveStyle: "bar",
 		fontFamily: `${FONT}, monospace`,
-		fontSize: size,
+		fontSize: size * zoom(),
 		lineHeight: 1,
 		scrollback: 5000,
 		theme: theme(),
-		linkHandler: { activate: (_, uri) => follow(uri), allowNonHttpProtocols: true },
+		linkHandler: {
+			activate: (event, uri) => follow(uri, event),
+			hover: (event, uri) => {
+				if (uri.startsWith("dir:")) point({ path: uri.slice(4), x: event.clientX, y: event.clientY });
+			},
+			leave: () => point(null),
+			allowNonHttpProtocols: true,
+		},
 	});
-	next.loadAddon(fit);
 	next.open(host);
 	try {
 		const webgl = new WebglAddon();
@@ -343,13 +494,23 @@ async function start() {
 	// `⌘K` is for the search of the page.
 	next.attachCustomKeyEventHandler((event) => !(event.metaKey && event.key === "k"));
 	addEventListener("themechange", () => void (next.options.theme = theme()));
+	addEventListener("zoomchange", () => {
+		next.options.fontSize = size * zoom();
+		host.style.setProperty("--term-size", `${size * zoom()}px`);
+		requestAnimationFrame(refit);
+	});
+	next.onScroll(() => point(null));
 	term = next;
-	fit.fit();
+	refit();
+	// The WebGL part sets the size of its canvas once more, from device pixels, in
+	// the same frame. This observer is newer than that one, so it draws after it.
+	const canvas = host.querySelector(".xterm-screen canvas:not([class])");
+	if (canvas) new ResizeObserver(paint).observe(canvas);
 	trail(next, host.querySelector<HTMLElement>(".xterm-screen")!);
 	next.onData(input);
 	new ResizeObserver(() => {
 		if (!host.isConnected || !host.clientHeight) return;
-		fit.fit();
+		refit();
 		term!.scrollToBottom();
 		row = Math.floor((2 + at) / next.cols);
 		if (search) write(draw(search, next.cols, next.rows));
@@ -360,15 +521,22 @@ async function start() {
 
 let starting: Promise<void> | undefined;
 
-type Mount = { model: Model; onExit: () => void; onState: (state: State) => void };
+type Mount = {
+	model: Model;
+	onExit: () => void;
+	onState: (state: State) => void;
+	/** Whether there is room for the editor beside the terminal. */
+	dock: () => boolean;
+};
 
 /** Puts the terminal in `box`. The first call makes it. */
 export async function mount(box: HTMLElement, options: Mount) {
-	({ model, onExit, onState } = options);
+	({ model, onExit, onState, dock } = options);
+	if (!dock()) side = null;
 	cwd ||= root(model);
 	box.append(host);
 	await (starting ??= start());
-	fit.fit();
+	refit();
 	toEnd();
 	if (reading === null) term!.focus();
 	tell();
@@ -379,7 +547,10 @@ export function moveTo(path: string) {
 	if (path === cwd) return;
 	cwd = path;
 	if (!term || reading !== null || search) return;
-	write(`${row ? `\x1b[${row}A` : ""}\x1b[1A\r\x1b[J${prompt(short(), term.cols)}\n`);
+	hurry?.();
+	write(`${row ? `\x1b[${row}A` : ""}\x1b[1A\r\x1b[J`);
+	clocks.pop()?.dispose();
+	writePrompt();
 	row = 0;
 	render();
 }

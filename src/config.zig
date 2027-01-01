@@ -10,6 +10,7 @@ const mutate = @import("mutate/config.zig");
 const docs = @import("docs/config.zig");
 const bench = @import("bench/config.zig");
 const callgraph = @import("callgraph/config.zig");
+const trace = @import("trace/config.zig");
 const project = @import("project.zig");
 
 /// The name of the config file, in the directory of the project.
@@ -67,6 +68,7 @@ pub const Config = struct {
         docs: docs.Config = .{},
         bench: bench.Config = .{},
         callgraph: callgraph.Config = .{},
+        trace: trace.Config = .{},
     } = .{},
 
     /// The settings of `lint` for this caller.
@@ -188,13 +190,18 @@ pub const template =
     \\        },
     \\
     \\        .bench = .{
-    \\            // The measured runs of each benchmark. null means 10.
+    \\            // The measured runs of each benchmark. null runs until the mean
+    \\            // is stable.
     \\            // .runs = null,
     \\            // .warmup_runs = 0,
     \\            // Run the benchmarks in turns, not one after the other.
     \\            // .alternate_runs = true,
     \\            // null sets no limit.
     \\            // .timeout_seconds = null,
+    \\            // The command that makes the programs.
+    \\            // .build_command = .{ "zig", "build" },
+    \\            // The file with one line for each run. null writes none.
+    \\            // .history_path = ".zig-cache/toolsx/bench/history.jsonl",
     \\            // Each one is a name and the words of a command, such as
     \\            //     .{ .name = "help", .argv = .{ "zig", "help" } },
     \\            // .benchmarks = .{},
@@ -207,6 +214,12 @@ pub const template =
     \\            // .extra_roots = .{},
     \\            // Functions that are recursive on purpose.
     \\            // .allowed_cycles = .{},
+    \\        },
+    \\
+    \\        .trace = .{
+    \\            // .text is the report for a person. .json and .zon hold each
+    \\            // total, for a program. `--format` replaces this.
+    \\            // .output_format = .text,
     \\        },
     \\
     \\        .docs = .{
