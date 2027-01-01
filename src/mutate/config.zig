@@ -16,6 +16,8 @@ pub const Config = struct {
     parallel_build_count: ?usize = null,
     /// Memory for all programs together. Null uses half of the computer.
     memory_megabytes_max: ?u64 = null,
+    /// The most time for a build of the whole project. Null means 600 s.
+    build_timeout_seconds: ?u64 = null,
     /// `.safe` gives faster tests and a slower build.
     build_optimize_mode: enum { debug, safe } = .debug,
     /// The run fails when tests catch a lower share of the mutants that they reach,
@@ -33,6 +35,7 @@ pub const Override = struct {
     parallel_process_count: ?usize = null,
     parallel_build_count: ?usize = null,
     memory_megabytes_max: ?u64 = null,
+    build_timeout_seconds: ?u64 = null,
     build_optimize_mode: ?@FieldType(Config, "build_optimize_mode") = null,
     caught_mutants_percent_min: ?u8 = null,
 };

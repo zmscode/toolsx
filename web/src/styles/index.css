@@ -1,0 +1,269 @@
+@import "tailwindcss";
+@import "@xterm/xterm/css/xterm.css";
+@import "./themes.css";
+@import "./motion.css";
+@import "@webtui/css/utils/box.css";
+@import "./terminal.css";
+
+@font-face {
+	font-family: "Inter";
+	font-weight: 100 900;
+	font-display: swap;
+	src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+	font-family: "Martian Nerd";
+	font-weight: 400;
+	font-display: swap;
+	src: url("../fonts/martian-nerd-regular.woff2") format("woff2");
+}
+@font-face {
+	font-family: "Martian Nerd";
+	font-weight: 700;
+	font-display: swap;
+	src: url("../fonts/martian-nerd-bold.woff2") format("woff2");
+}
+
+@theme inline {
+	--font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "Martian Nerd", ui-monospace, Menlo, monospace;
+	--color-canvas: var(--canvas);
+	--color-surface: var(--surface);
+	--color-hover: var(--hover);
+	--color-line: var(--line);
+	--color-ink: var(--ink);
+	--color-muted: var(--muted);
+	--color-accent: var(--accent);
+	--color-accent2: var(--accent2);
+	--color-error: var(--error);
+	--color-type: var(--type);
+	--color-fn: var(--fn);
+	--color-code: var(--code);
+}
+
+:root {
+	--side: 18rem;
+	--sheet: 30rem;
+	--code: color-mix(in srgb, var(--canvas) 70%, black 6%);
+	--body: color-mix(in srgb, var(--ink) 82%, var(--canvas));
+	--accent2: var(--str);
+	--error: light-dark(#be123c, #fb7185);
+}
+:root,
+:root[data-theme="light"] {
+	color-scheme: light;
+	--canvas: #fcfcfd;
+	--surface: #ffffff;
+	--hover: #f1f1f4;
+	--line: #e6e6ea;
+	--ink: #17171b;
+	--muted: #6b6b76;
+	--accent: #b45309;
+	--kw: #b4235a;
+	--str: #0f766e;
+	--num: #6d28d9;
+	--fn: #1d4ed8;
+	--type: #7c3aed;
+	--comment: #8a8a94;
+}
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--canvas: #0e0f12;
+	--surface: #15171b;
+	--hover: #1f2228;
+	--line: #262a31;
+	--ink: #e8e9ec;
+	--muted: #8b909b;
+	--accent: #f7a41d;
+	--kw: #ff7b9c;
+	--str: #7ee0b8;
+	--num: #c4a7ff;
+	--fn: #7cb7ff;
+	--type: #b9a4ff;
+	--comment: #6b707b;
+}
+
+@layer base {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--line) transparent;
+	}
+	body {
+		@apply bg-canvas text-ink font-sans antialiased;
+	}
+}
+
+@layer components {
+	/* The classes of the HTML that `main.wasm` makes. */
+	.tok-kw {
+		color: var(--kw);
+	}
+	.tok-str,
+	.tok-null {
+		color: var(--str);
+	}
+	.tok-number {
+		color: var(--num);
+	}
+	.tok-fn {
+		color: var(--fn);
+	}
+	.tok-type,
+	.tok-builtin {
+		color: var(--type);
+	}
+	.tok-comment {
+		color: var(--comment);
+	}
+	pre a:hover {
+		text-decoration: underline;
+	}
+
+	.prose {
+		@apply text-[14.5px] leading-6;
+		color: var(--body);
+	}
+	.prose > * + * {
+		@apply mt-3;
+	}
+	.lead {
+		@apply text-lg leading-7;
+		color: var(--ink);
+	}
+	.prose strong {
+		@apply font-semibold text-ink;
+	}
+	.prose h2 {
+		@apply mt-8 border-b border-line pb-1.5 text-xl font-bold tracking-tight text-ink;
+	}
+	.prose h3 {
+		@apply mt-5 text-[15px] font-semibold italic text-accent;
+	}
+	.prose ul {
+		@apply list-disc pl-5 marker:text-accent;
+	}
+	.prose ol {
+		@apply list-decimal pl-5 marker:text-accent;
+	}
+	.prose a {
+		@apply text-accent underline decoration-accent/40 underline-offset-3 hover:decoration-accent;
+	}
+	.prose :not(pre) > code,
+	.cause code {
+		@apply rounded bg-hover px-1 py-px font-mono text-[0.86em] text-ink;
+	}
+	.prose pre {
+		@apply overflow-x-auto rounded-lg border border-line bg-code px-3.5 py-2.5 font-mono text-[13px] leading-6;
+	}
+	.prose table {
+		@apply w-full text-[13px];
+	}
+	.prose th {
+		@apply bg-surface text-ink;
+	}
+	.prose :is(th, td) {
+		@apply border border-line px-3 py-1 text-left;
+	}
+
+	/* Two columns: what a thing is called, and what it is. */
+	.pair-box {
+		@apply @container overflow-hidden rounded-lg border border-line bg-surface;
+	}
+	.pair-row {
+		@apply grid border-t border-line first:border-t-0 @lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)];
+	}
+	.key-cell {
+		@apply border-line px-3.5 py-2 @lg:border-r;
+		background: color-mix(in srgb, var(--hover) 75%, transparent);
+	}
+	.member p {
+		@apply text-sm;
+		color: var(--body);
+	}
+	.member p + p {
+		@apply mt-1;
+	}
+}
+
+@layer components {
+	.chip {
+		@apply rounded-md bg-hover px-2 py-0.5 font-mono text-xs;
+	}
+	.chip[href]:hover {
+		@apply text-accent;
+	}
+	.tok-member {
+		color: var(--ink);
+	}
+	/* A name in code that has a page. It keeps the colour of its token. */
+	a.ref {
+		text-decoration: underline dotted;
+		text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	a.ref:hover {
+		text-decoration-style: solid;
+		text-decoration-color: currentColor;
+		background: var(--hover);
+	}
+	.preview {
+		@apply fixed z-40 max-w-[92vw] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-3 shadow-2xl;
+	}
+	.code-block {
+		@apply overflow-hidden rounded-lg border border-line bg-code;
+	}
+
+	.card {
+		@apply overflow-hidden rounded-xl border border-line;
+		background: color-mix(in srgb, var(--surface) 55%, transparent);
+	}
+	.card-head {
+		@apply flex min-w-0 items-center gap-2 border-b border-line bg-surface px-3.5 py-2;
+	}
+	.card-head h3 a {
+		color: var(--fn);
+	}
+
+	.heading {
+		@apply mt-9 mb-3 flex scroll-mt-20 items-center gap-2 border-b border-line pb-1.5 text-2xl font-extrabold tracking-tight;
+	}
+	.label {
+		@apply mt-4 mb-1.5 flex items-center gap-1.5 text-[13px] font-bold text-accent;
+	}
+	.count {
+		@apply rounded-full bg-hover px-1.5 font-mono text-[11px] font-medium tracking-normal text-muted tabular-nums;
+	}
+	.badge {
+		@apply rounded-md border border-line bg-surface px-2 py-0.5 text-xs text-muted tabular-nums;
+	}
+	.badge-strong {
+		@apply border-accent/40 bg-accent/10 font-semibold text-accent;
+	}
+	.index-link {
+		@apply rounded-md px-1.5 py-px hover:bg-hover hover:text-accent;
+	}
+
+	/* The name and the cause are side by side, and the names line up. */
+	.errors {
+		@apply grid overflow-hidden rounded-lg border border-line bg-surface sm:grid-cols-[max-content_1fr];
+	}
+	.error-row {
+		@apply grid gap-x-6 border-t border-line px-3.5 py-2 first:border-t-0 sm:col-span-2 sm:grid-cols-subgrid;
+	}
+	.error-head {
+		@apply hidden bg-hover py-1 text-xs font-semibold text-muted sm:grid;
+	}
+	.cause::first-letter {
+		text-transform: uppercase;
+	}
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+/* The box around it shows the focus. */
+.filter:focus-visible {
+	outline: none;
+}

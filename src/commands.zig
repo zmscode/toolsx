@@ -8,21 +8,27 @@ const bench_tool = @import("bench/bench.zig");
 const callgraph_air = @import("callgraph/air.zig");
 const callgraph_formats = @import("callgraph/formats.zig");
 const callgraph_report = @import("callgraph/report.zig");
+const callgraph_setup = @import("callgraph/setup.zig");
 const callgraph_tool = @import("callgraph/callgraph.zig");
 const callgraph_unused = @import("callgraph/unused.zig");
 const graph = @import("callgraph/graph.zig");
 const config_file = @import("config.zig");
 const BenchConfig = @import("bench/config.zig").Config;
+const docs_check = @import("docs/check.zig");
+const docs_config = @import("docs/config.zig");
 const docs_tool = @import("docs/docs.zig");
 const lint_tool = @import("lint/lint.zig");
 const mutate_tool = @import("mutate/mutate.zig");
 const project = @import("project.zig");
 const style = @import("style.zig");
-const unrun_tool = @import("unrun_tests/unrun_tests.zig");
+const tests_tool = @import("tests/tests.zig");
+const trace_tool = @import("trace/trace.zig");
 const zig_build = @import("zig_build.zig");
 
 /// Where `toolsx docs` puts the pages.
 const docs_directory = ".zig-cache/toolsx/docs";
+/// The largest source file that `docs` reads.
+const source_bytes_max = 16 * 1024 * 1024;
 
 /// What each command needs.
 pub const Context = struct {
@@ -258,6 +264,27 @@ fn configTargets(context: Context, settings: BenchConfig) ![]const bench_tool.Ta
     return targets;
 }
 
+/// The flags of `toolsx trace`.
+const TraceFlags = struct {
+    /// The most rows to show. 0 shows all.
+    top: usize = trace_tool.top_default,
+    /// The column that sorts the rows.
+    sort: trace_tool.Order = .self,
+    positional: struct { file: []const u8 },
+
+    pub const about = "Shows the count and times of each span of a trace file, " ++
+        "such as one that stdx.trace writes.";
+};
+
+/// `toolsx trace`.
+pub fn trace(context: Context, args: []const [:0]const u8) !u8 {
+    const parsed = parseFlags(TraceFlags, context, "toolsx trace", args);
+    const arena = context.init.arena.allocator();
+    const path = try project.fromStart(arena, context.init.io, context.from, parsed.positional.file);
+
+    return trace_tool.run(context.init, path, .{ .top = parsed.top, .order = parsed.sort }, context.color);
+}
+
 /// The flags of `toolsx callgraph`.
 const CallgraphFlags = struct {
     /// The functions that call this one.
@@ -280,6 +307,8 @@ const CallgraphFlags = struct {
     step: ?[]const u8 = null,
     /// The compiler with the patch, instead of the one in `TOOLSX_ZIG_AIR` or `toolsx.zon`.
     compiler: ?[]const u8 = null,
+    /// Builds the patched compiler and keeps it in the cache of the user.
+    setup: bool = false,
 
     pub const about = "Builds the project with a patched compiler and answers who calls what. " ++
         "Give a function by its name or by its last parts, such as a.run. " ++
@@ -308,6 +337,7 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
     const parsed = parseFlags(CallgraphFlags, context, "toolsx callgraph", split.own);
     const arena = context.init.arena.allocator();
     const io = context.init.io;
+    if (parsed.setup) return setupCompiler(context, split);
     const config = try loadConfig(context);
     const query = callgraphQuery(parsed) orelse {
         std.log.err("give one of --callers, --callees, --cycles, --unused or --path=<from>,<to>", .{});
@@ -319,13 +349,8 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
 
         return 2;
     }
-    const compiler = try callgraphCompiler(context, parsed.compiler, config.tools.callgraph.compiler_path) orelse {
-        const message = "give the patched compiler with --compiler=<path>, {s} or " ++
-            ".tools.callgraph.compiler_path in {s}. To build one, run src/callgraph/build-compiler.sh of toolsx.";
-        std.log.err(message, .{ callgraph_tool.compiler_variable, config_file.file_name });
-
+    const compiler = try callgraphCompiler(context, parsed.compiler, config.tools.callgraph.compiler_path) orelse
         return 2;
-    };
     const steps: []const []const u8 = if (parsed.step) |step|
         try arena.dupe([]const u8, &.{step})
     else
@@ -360,14 +385,33 @@ pub fn callgraph(context: Context, args: []const [:0]const u8) !u8 {
     return if (code == 0 and found.failed_steps.len > 0) 1 else code;
 }
 
+/// `toolsx callgraph --setup`. It needs no project.
+fn setupCompiler(context: Context, split: Split) !u8 {
+    // A question or a build argument would be lost without a word.
+    if (split.own.len != 1 or split.build.len != 0) {
+        std.log.err("give --setup alone", .{});
+
+        return 2;
+    }
+
+    return callgraph_setup.run(context.init.arena.allocator(), context.init.io, context.init.environ_map, context.zig);
+}
+
 /// The patched compiler: the flag or the variable, as a path from where the user
-/// is, or else the one of `toolsx.zon`. Null when none gives one.
+/// is, else the one of `toolsx.zon`, else the one of `--setup`. Writes how to
+/// get one, and returns null, when there is none.
 fn callgraphCompiler(context: Context, flag: ?[]const u8, configured: ?[]const u8) !?[]const u8 {
     const arena = context.init.arena.allocator();
+    const io = context.init.io;
     const variable = context.init.environ_map.get(callgraph_tool.compiler_variable);
-    const given = callgraph_tool.compilerOfRun(flag, variable) orelse return configured;
+    if (callgraph_tool.compilerOfRun(flag, variable)) |given| {
+        return try project.fromStart(arena, io, context.from, given);
+    }
+    if (configured) |path| return path;
+    if (try callgraph_setup.installed(arena, io, context.init.environ_map, context.zig)) |path| return path;
+    std.log.err("there is no patched compiler. Run `toolsx callgraph --setup` to build one", .{});
 
-    return try project.fromStart(arena, context.init.io, context.from, given);
+    return null;
 }
 
 fn answerUnused(
@@ -472,6 +516,16 @@ pub fn judgeTests(context: Context, built: zig_build.Result) !bool {
 
 /// Runs the step of the project that compiles its test programs.
 pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8) !zig_build.Result {
+    return runBuildWithin(context, step, extra, null);
+}
+
+/// As `runBuild`, with a time limit. Null sets no limit.
+fn runBuildWithin(
+    context: Context,
+    step: []const u8,
+    extra: []const [:0]const u8,
+    time_max: ?Io.Duration,
+) !zig_build.Result {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     if (!hasBuildFile(io)) {
@@ -488,7 +542,16 @@ pub fn runBuild(context: Context, step: []const u8, extra: []const [:0]const u8)
     if (context.color.err != .no_color) try args.appendSlice(arena, &.{ "--color", "on" });
     try args.appendSlice(arena, extra);
 
-    return zig_build.run(arena, context.init.gpa, io, context.zig, step, args.items, .tests);
+    const gpa = context.init.gpa;
+
+    return zig_build.runWithin(arena, gpa, io, context.zig, step, args.items, .tests, time_max) catch |err| {
+        if (err != error.TimedOut) return err;
+        const seconds = time_max.?.toSeconds();
+        const message = "zig build {s} ran for more than {d} s and was stopped. Set a higher --build-timeout.";
+        std.log.err(message, .{ step, seconds });
+
+        return error.Reported;
+    };
 }
 
 /// Writes the tests that never run in the programs of `built`. Returns true when
@@ -502,7 +565,7 @@ fn reportUnrun(context: Context, built: zig_build.Result) !bool {
     var stdout = Io.File.stdout().writerStreaming(io, &buffer);
     const terminal: Io.Terminal = .{ .writer = &stdout.interface, .mode = context.color.out };
     const excluded = (try loadConfig(context)).project.excluded_paths;
-    const passed = try unrun_tool.report(arena, context.init.gpa, io, terminal, built, paths, excluded);
+    const passed = try tests_tool.report(arena, context.init.gpa, io, terminal, built, paths, excluded);
     if (!built.passed) {
         try style.print(terminal, .warning, "note:", .{});
         try stdout.interface.writeAll(" zig build failed, so this result can be incomplete.\n");
@@ -559,7 +622,8 @@ pub fn mutate(
 /// with the same root. Without one, the root has no modules.
 fn addBuildModules(context: Context, options: *mutate_tool.Options, built: ?zig_build.Result) !void {
     const arena = context.init.arena.allocator();
-    const found = try findModules(context, options.root, options.test_step, built) orelse return;
+    const time_max = mutate_tool.buildTimeMax(options.*);
+    const found = try findModules(context, options.root, options.test_step, built, time_max) orelse return;
     for (found[0].imports) |import| {
         const module = findModule(found, import) orelse continue;
         if (module.imports.len > 0) {
@@ -579,21 +643,28 @@ fn findModules(
     root: []const u8,
     step: []const u8,
     built: ?zig_build.Result,
+    time_max: Io.Duration,
 ) !?[]const zig_build.Module {
     const arena = context.init.arena.allocator();
     if (!hasBuildFile(context.init.io)) return null;
-    const command = try findCommand(context, root, step, built) orelse return null;
+    const command = try findCommand(context, root, step, built, time_max) orelse return null;
 
     return try zig_build.modules(arena, command.argv);
 }
 
 /// The test compile of the project whose root is `root`. Without `known`, it runs
-/// `step`.
-fn findCommand(context: Context, root: []const u8, step: []const u8, known: ?zig_build.Result) !?zig_build.Command {
+/// `step`, for at most `time_max`.
+fn findCommand(
+    context: Context,
+    root: []const u8,
+    step: []const u8,
+    known: ?zig_build.Result,
+    time_max: ?Io.Duration,
+) !?zig_build.Command {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     const wanted = Io.Dir.cwd().realPathFileAlloc(io, root, arena) catch return null;
-    const built = known orelse try runBuild(context, step, &.{});
+    const built = known orelse try runBuildWithin(context, step, &.{}, time_max);
 
     for (built.commands) |command| {
         const path = try zig_build.rootPath(arena, command) orelse continue;
@@ -617,6 +688,9 @@ fn findModule(found: []const zig_build.Module, import: []const u8) ?zig_build.Mo
 
 /// The flags of `toolsx docs`.
 const DocsFlags = struct {
+    /// Check the doc comments, and build no pages. The argument is then a file or
+    /// a directory to check.
+    check: bool = false,
     /// The port of the server. 0 lets the system select a free port.
     port: ?u16 = null,
     /// Do not open a browser.
@@ -634,6 +708,7 @@ const DocsFlags = struct {
 /// `toolsx docs`.
 pub fn docs(context: Context, args: []const [:0]const u8) !u8 {
     const parsed = parseFlags(DocsFlags, context, "toolsx docs", args);
+    if (parsed.check) return docsCheck(context, parsed.positional.root, .standalone);
     const arena = context.init.arena.allocator();
     const io = context.init.io;
     const manifest = try project.readManifest(arena, io);
@@ -658,8 +733,29 @@ pub fn docs(context: Context, args: []const [:0]const u8) !u8 {
     return 0;
 }
 
-/// Builds the API pages of `root`. It tries the root alone first, then with the
-/// modules of the project. Returns false, after the errors, when Zig cannot.
+/// `toolsx docs --check [path]`.
+pub fn docsCheck(
+    /// The process.
+    context: Context,
+    /// A file or a directory to check. Null checks the project.
+    given: ?[]const u8,
+    /// Whether a person or `check` runs it.
+    caller: config_file.Caller,
+) !u8 {
+    const arena = context.init.arena.allocator();
+    const io = context.init.io;
+    const settings = try loadConfig(context);
+    const paths: []const []const u8 = if (given) |path|
+        try arena.dupe([]const u8, &.{try project.fromStart(arena, io, context.from, path)})
+    else
+        try lint_tool.sourceEntries(arena, io, try sourceEntries(context));
+    const rules = settings.docsSettings(caller).rules orelse docs_config.default_rules;
+
+    return docs_check.run(context.init, rules, paths, settings.project.excluded_paths, context.color.out);
+}
+
+/// Builds the API pages of `root`, with the modules of the project when its
+/// sources import one. Returns false, after the errors, when Zig cannot.
 fn buildPages(context: Context, root: []const u8, name: []const u8, parsed: DocsFlags) !bool {
     const arena = context.init.arena.allocator();
     const io = context.init.io;
@@ -677,15 +773,53 @@ fn buildPages(context: Context, root: []const u8, name: []const u8, parsed: Docs
     const emit = try std.fmt.allocPrint(arena, "-femit-docs={s}", .{docs_directory});
     try argv.appendSlice(arena, &.{ "--name", name, emit, "-fno-emit-bin", "--cache-dir", ".zig-cache" });
 
+    const from_project = parsed.module.len == 0 and hasBuildFile(io);
+    // Zig compiles a root alone when nothing uses an import of a module, such as
+    // `pub const bench = @import("bench")`. Then the pages do not have the module.
+    var project_errors: ?[]const u8 = null;
+    if (from_project and try usesModules(context, root)) {
+        project_errors = try buildFromProject(context, root, name, parsed.step);
+        if (project_errors) |errors| if (errors.len == 0) return true;
+    }
+
     const alone = try compile(context, argv.items, null);
-    if (alone.len == 0) return true;
-    if (parsed.module.len > 0 or !hasBuildFile(io)) return fail(io, alone);
-    const command = try findCommand(context, root, try chooseStep(context, parsed.step), null) orelse return fail(io, alone);
-    const copy = try zig_build.docsArgs(arena, command.argv, name, docs_directory);
-    const errors = try compile(context, copy, command.cwd);
+    if (alone.len == 0) {
+        if (project_errors != null) std.log.warn("the pages do not have the modules of the project", .{});
+
+        return true;
+    }
+    if (!from_project) return fail(io, alone);
+    const errors = project_errors orelse try buildFromProject(context, root, name, parsed.step) orelse
+        return fail(io, alone);
     if (errors.len == 0) return true;
 
     return fail(io, errors);
+}
+
+/// True when a file beside or below `root` imports a module by its name.
+fn usesModules(context: Context, root: []const u8) !bool {
+    const arena = context.init.arena.allocator();
+    const io = context.init.io;
+    const excluded = (try loadConfig(context)).project.excluded_paths;
+    const directory = std.fs.path.dirname(root) orelse ".";
+
+    for (try lint_tool.collectPaths(arena, io, &.{directory}, excluded)) |path| {
+        const source = try Io.Dir.cwd().readFileAllocOptions(io, path, arena, .limited(source_bytes_max), .of(u8), 0);
+        if (docs_tool.importsModule(source)) return true;
+    }
+
+    return false;
+}
+
+/// Builds the pages with the modules of the test program whose root is `root`.
+/// Returns the errors of Zig, nothing when it passed, and null when the project
+/// has no such program.
+fn buildFromProject(context: Context, root: []const u8, name: []const u8, step: ?[]const u8) !?[]const u8 {
+    const arena = context.init.arena.allocator();
+    const command = try findCommand(context, root, try chooseStep(context, step), null, null) orelse return null;
+    const copy = try zig_build.docsArgs(arena, command.argv, name, docs_directory);
+
+    return try compile(context, copy, command.cwd);
 }
 
 /// Runs the compiler. Returns its errors, or nothing when it passed.

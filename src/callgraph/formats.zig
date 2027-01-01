@@ -134,7 +134,7 @@ fn cycles(asked: report.Report, selection: *Selection) Allocator.Error!Part {
     for (found.shown) |members| {
         for (members) |node| {
             for (asked.graph.linksOf(node)) |link| {
-                if (link.kind == .reference or std.mem.findScalar(NodeIndex, members, link.node) == null) continue;
+                if (!graph_file.calls.contains(link.kind) or std.mem.findScalar(NodeIndex, members, link.node) == null) continue;
                 try selection.join(node, link.node, link.kind);
             }
         }
@@ -278,6 +278,7 @@ fn writeDot(
             .call => "",
             .inline_call => " [style=dashed]",
             .reference => " [style=dotted]",
+            .may_call => " [arrowhead=empty]",
         };
         try writer.print("  n{d} -> n{d}{s};\n", .{ @backingInt(edge.from), @backingInt(edge.to), look });
     }

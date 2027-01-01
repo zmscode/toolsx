@@ -3,6 +3,7 @@ const testing = std.testing;
 const zon = @import("stdx").zon;
 const config = @import("../config.zig");
 const lint = @import("../lint/lint.zig");
+const docs = @import("../docs/config.zig");
 
 const Config = config.Config;
 
@@ -73,7 +74,10 @@ test "the template changes nothing, also with each default in use" {
         try source.append(testing.allocator, '\n');
     }
 
-    const expected: Config = .{ .tools = .{ .lint = .{ .rules = lint.default_rules } } };
+    const expected: Config = .{ .tools = .{
+        .lint = .{ .rules = lint.default_rules },
+        .docs = .{ .rules = docs.default_rules },
+    } };
     try expectConfig(expected, config.template);
     try expectConfig(expected, source.items);
 }

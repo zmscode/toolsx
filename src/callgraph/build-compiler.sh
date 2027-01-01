@@ -47,5 +47,6 @@ mkdir -p "$directory"
 directory=$(cd "$directory" && pwd)
 cp "$work/out/bin/zig" "$directory/zig"
 
-echo "built. Give it to callgraph with TOOLSX_ZIG_AIR=$directory/zig" >&2
+# `callgraph --setup` finds the compiler itself.
+[ -n "${TOOLSX_SETUP:-}" ] || echo "built. Give it to callgraph with TOOLSX_ZIG_AIR=$directory/zig" >&2
 echo "$directory/zig"

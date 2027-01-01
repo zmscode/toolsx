@@ -3,16 +3,27 @@
 `toolsx` is MIT ([LICENSE](LICENSE)). This file lists what comes from other
 projects.
 
-## Martian fonts
+## The docs pages
 
-The `.woff2` files in `src/docs/theme/fonts/` are
-[Martian Grotesk](https://github.com/evilmartians/grotesk) and
-[Martian Mono](https://github.com/evilmartians/mono), under the SIL Open Font
-License 1.1. The license texts are beside them.
+The files in `src/docs/app/` are built from `web/`. The program holds them. They
+have code and fonts of other projects:
 
-## Phosphor icons
+- [React](https://react.dev/), MIT
+- [react-markdown](https://github.com/remarkjs/react-markdown) and
+  [remark-gfm](https://github.com/remarkjs/remark-gfm), with the packages of
+  [unified](https://unifiedjs.com/) that they use, MIT
+- [WebTUI](https://github.com/webtui/webtui) box borders, MIT
+- The Dither background of [React Bits](https://www.reactbits.dev/backgrounds/dither),
+  MIT with the Commons Clause: it can be part of a product, but it cannot be sold
+  as a component
+- [Radix](https://www.radix-ui.com/) Dialog and Tabs, MIT
+- [Motion](https://motion.dev/) for animation, MIT
+- [xterm.js](https://xtermjs.org/) with its fit and WebGL parts, the terminal, MIT
+- The Sheet and Tabs parts follow [shadcn/ui](https://ui.shadcn.com/), MIT
+- [Tailwind CSS](https://tailwindcss.com/), MIT
+- [Inter](https://rsms.me/inter/) and
+  [Martian Mono](https://github.com/evilmartians/mono) with the symbols of [Nerd Fonts](https://www.nerdfonts.com), SIL Open Font License 1.1. Each symbol
+  set of Nerd Fonts has its own free license
 
-`src/docs/theme/phosphor.css` and `src/docs/theme/fonts/phosphor.woff2` are the
-regular weight of [Phosphor Icons](https://github.com/phosphor-icons/web) 2.1.2,
-under the MIT license. The license text is in `fonts/LICENSE-phosphor.txt`. The
-only change is that the font loads from the docs server, not from a CDN.
+[LICENSES.txt](src/docs/app/LICENSES.txt) has the license text of each package.
+`bun run build` writes it.

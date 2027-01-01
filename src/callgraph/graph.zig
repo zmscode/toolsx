@@ -15,6 +15,10 @@ const EdgeKind = air.EdgeKind;
 pub const Kinds = std.EnumSet(EdgeKind);
 /// The edges that run a function.
 pub const calls: Kinds = .initMany(&.{ .call, .inline_call });
+/// The calls, with those through a value that can reach the target.
+pub const may_calls: Kinds = .initMany(&.{ .call, .inline_call, .may_call });
+/// Each use that is certain: a call, or the address of a function.
+const certain_uses: Kinds = .initMany(&.{ .call, .inline_call, .reference });
 /// Each edge. A function whose address is used can run.
 pub const uses: Kinds = .full;
 
@@ -381,10 +385,16 @@ pub fn view(
         if (!is_shown) continue;
         // Calls first, so that a node that is also referenced counts as called.
         const called = try walk.reach(at(from), calls);
-        const used = try walk.reach(at(from), uses);
+        const possible = try walk.reach(at(from), may_calls);
+        // Not through a value: after an address, that would name all that std can call.
+        const used = try walk.reach(at(from), certain_uses);
         for (called) |link| try result.connect(joined[from], joined[@backingInt(link.node)], link.kind);
+        for (possible) |link| {
+            if (link.kind != .may_call or containsNode(called, link.node)) continue;
+            try result.connect(joined[from], joined[@backingInt(link.node)], .may_call);
+        }
         for (used) |link| {
-            if (containsNode(called, link.node)) continue;
+            if (containsNode(called, link.node) or containsNode(possible, link.node)) continue;
             try result.connect(joined[from], joined[@backingInt(link.node)], .reference);
         }
     }
@@ -459,7 +469,8 @@ const Walk = struct {
     graph: Graph,
     shown: []const bool,
 
-    /// Each shown node once. The kind is that of the first step.
+    /// Each shown node once. The kind is that of the first step, but a chain with
+    /// a call through a value is only a call that can happen.
     fn reach(walk: *Walk, from: NodeIndex, kinds: Kinds) Allocator.Error![]const Link {
         var found: std.ArrayList(Link) = .empty;
         var seen: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty;
@@ -478,7 +489,9 @@ const Walk = struct {
             for (walk.graph.linksOf(step.node)) |link| {
                 if (!kinds.contains(link.kind)) continue;
                 // An `inline` step that goes on is a call.
-                const kind = if (step.kind == .inline_call) .call else step.kind;
+                const first: EdgeKind = if (step.kind == .inline_call) .call else step.kind;
+                const through_value = link.kind == .may_call and first != .reference;
+                const kind: EdgeKind = if (through_value) .may_call else first;
                 try waiting.append(walk.arena, .{ .node = link.node, .kind = kind });
             }
         }

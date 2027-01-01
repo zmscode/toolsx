@@ -17,8 +17,7 @@ beside it. Use `jj` commands for status, diffs and commits.
 in `build.zig.zon`. `stdx` must not depend on `toolsx`. To build with your local
 copy, run `zig build --fork=../stdx`.
 
-Obey the [style guide of stdx](https://github.com/zmscode/stdx/blob/main/docs/style.md),
-with a local copy in `../stdx/docs/style.md`. Before you commit, run:
+Obey the [style guide](docs/style.md). Before you commit, run:
 
 ```bash
 zig build test && zig build run -- check

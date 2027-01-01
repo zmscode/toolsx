@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>API docs</title>
+		<link rel="icon" href="data:," />
+		<script>
+			const saved = (document.cookie.match(/(?:^|; )docs-theme=([\w-]+)/) || [])[1];
+			// "man" was a theme once. Its look is now the look of each theme.
+			document.documentElement.dataset.theme = !saved || saved === "man" ? "0x96f" : saved;
+		</script>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>

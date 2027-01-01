@@ -123,13 +123,14 @@ pub const Progress = struct {
     }
 
     fn drawLoop(progress: *Progress) void {
-        // The caller cancels this task, which ends the sleep.
-        while (true) {
-            progress.io.sleep(draw_interval, .awake) catch return;
+        // The caller cancels this task, which ends the sleep and the loop.
+        while (progress.io.sleep(draw_interval, .awake)) {
             progress.mutex.lockUncancelable(progress.io);
             defer progress.mutex.unlock(progress.io);
             // A line of progress that cannot be written does not stop the work.
             progress.tick() catch {};
+        } else |err| switch (err) {
+            error.Canceled => {},
         }
     }
 

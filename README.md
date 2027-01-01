@@ -26,10 +26,11 @@ toolsx check
 | --------------- | ---------------------------------------------------------------------------------- |
 | `toolsx check`  | Runs `lint` and `tests`                                                            |
 | `toolsx lint`   | Checks the source against the [lint rules](src/lint/lint.md)                       |
-| `toolsx tests`  | Runs the tests, and fails when a [test never runs](src/unrun_tests/unrun_tests.md) |
+| `toolsx tests`  | Runs the tests, and fails when a [test never runs](src/tests/tests.md) |
 | `toolsx mutate` | Runs [mutation tests](src/mutate/mutate.md)                                        |
-| `toolsx docs`   | Builds the API pages, serves them and opens them                                   |
+| `toolsx docs`   | [Builds the API pages](src/docs/docs.md), serves them and opens them. `--check` finds missing doc comments |
 | `toolsx bench`  | [Times programs](src/bench/bench.md) and compares them                             |
+| `toolsx trace`  | [Shows the time of each span](src/trace/trace.md) of a trace file                  |
 | `toolsx callgraph` | [Shows who calls what](src/callgraph/callgraph.md), recursion and unused functions |
 | `toolsx init`   | Makes [`toolsx.zon`](#toolsxzon)                                                   |
 
@@ -51,7 +52,8 @@ directory. A path that you give is relative to where you are.
 | `mutate` | A root file, such as `src/root.zig` |
 | `docs`   | A root file                         |
 | `bench`  | Nothing                             |
-| `callgraph` | A [patched Zig compiler](src/callgraph/callgraph.md#the-compiler) |
+| `trace`  | A trace file                        |
+| `callgraph` | A patched Zig compiler, which [`callgraph --setup`](src/callgraph/callgraph.md#the-compiler) builds |
 | `init`   | A `build.zig` and a `build.zig.zon` |
 
 - `check` skips `tests` when there is no `build.zig`. It fails when you name `tests`.
@@ -101,7 +103,7 @@ adds to this list.
 
 In `check`, `lint` and `mutate` use their own section, which is
 `.same_as_standalone`. An `.override` replaces only the settings that it gives.
-`toolsx check` does not run `mutate` unless you list it. A surviving mutant fails
+`toolsx check` does not run `mutate` or `docs` unless you list them. A surviving mutant fails
 `mutate` only with `.caught_mutants_percent_min`.
 
 A misspelled name is an error. To run some checks one time, give their names:

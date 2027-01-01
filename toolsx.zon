@@ -1,0 +1,20 @@
+// The settings of `toolsx` for this repository.
+.{
+    .tools = .{
+        .lint = .{
+            // A list of rules replaces the default list, and a rule that is left out
+            // is `.allow`. Thus this list has each default rule, and
+            // `unbounded_loops`.
+            .rules = .{
+                .formatting = .{ .level = .reject },
+                .long_functions = .{ .level = .reject, .line_count_max = 60 },
+                .abbreviations = .{ .level = .warn, .banned_names = .{ "arr", "tmp", "temp" } },
+                .debug_print = .{ .level = .reject },
+                .if_chains = .{ .level = .reject, .branch_count_max = 3 },
+                .switch_else = .{ .level = .reject },
+                .minmax_prefix = .{ .level = .warn },
+                .unbounded_loops = .{ .level = .reject },
+            },
+        },
+    },
+}

@@ -15,7 +15,7 @@ pub const Check = config_file.Check;
 /// The checks without a list, in order.
 const all_checks = [_]Check{ .lint, .tests };
 /// The names that a flag can give.
-const names_listed = "lint, tests and mutate";
+const names_listed = "lint, tests, mutate and docs";
 
 /// The flags of `toolsx check`.
 const CheckFlags = struct {
@@ -23,7 +23,7 @@ const CheckFlags = struct {
     step: ?[]const u8 = null,
     positional: struct { checks: []const []const u8 = &.{} },
 
-    pub const about = "Runs lint and tests, or the checks given, which can include mutate. " ++
+    pub const about = "Runs lint and tests, or the checks given, which can include mutate and docs. " ++
         "Arguments after `--` go to `zig build`.";
 };
 
@@ -90,6 +90,7 @@ const Runner = struct {
             .lint => return try commands.lint(runner.context, &.{}, .check) == 0,
             .mutate => return runner.passesMutate(),
             .tests => return commands.judgeTests(runner.context, try runner.build()),
+            .docs => return try commands.docsCheck(runner.context, null, .check) == 0,
         }
     }
 

@@ -2,25 +2,24 @@ const std = @import("std");
 const docs = @import("../docs.zig");
 const testing = std.testing;
 
-test "route finds the four files of Zig" {
-    try testing.expectEqualStrings("index.html", docs.route("/").?.name);
-    try testing.expectEqualStrings("main.js", docs.route("/main.js").?.name);
+test "route finds the two files of Zig" {
     try testing.expectEqualStrings("application/wasm", docs.route("/main.wasm").?.content_type);
     try testing.expectEqualStrings("sources.tar", docs.route("/sources.tar?x=1").?.name);
+    try testing.expectEqual(null, docs.route("/main.wasm").?.embedded);
 }
 
 test "route refuses all other paths" {
-    for ([_][]const u8{ "", "/index.html", "/../build.zig", "/main.js/", "//" }) |target| {
+    for ([_][]const u8{ "", "/index.html", "/main.js", "/../build.zig", "/app.js/", "//", "/LICENSES.txt" }) |target| {
         try testing.expectEqual(null, docs.route(target));
     }
 }
 
-test "route finds the files of the theme" {
-    try testing.expect(docs.route("/theme.css").?.embedded != null);
-    try testing.expect(docs.route("/fonts/mono-bold.woff2").?.embedded != null);
-    try testing.expect(docs.route("/phosphor.css").?.embedded != null);
-    try testing.expect(docs.route("/fonts/phosphor.woff2").?.embedded != null);
-    try testing.expectEqual(null, docs.route("/fonts/OFL-mono.txt"));
+test "the page loads only files that the server has" {
+    const page = docs.route("/").?.embedded.?;
+    for ([_][]const u8{ "/app.js", "/index.css" }) |path| {
+        try testing.expect(std.mem.find(u8, page, path) != null);
+        try testing.expect(docs.route(path).?.embedded != null);
+    }
 }
 
 test "overviewName accepts only the name of a module" {
@@ -40,15 +39,20 @@ test "isQuit accepts only the request of the close button" {
     try testing.expect(!docs.isQuit(.POST, "/quit", &.{}));
 }
 
-test "withTheme adds the theme at the end of the head" {
-    const page = try docs.withTheme(testing.allocator, "<head><title>a</title></head><body>");
-    defer testing.allocator.free(page);
-    const link = std.mem.find(u8, page, "/theme.css").?;
+test "importsModule finds an import by name" {
+    try testing.expect(docs.importsModule(
+        \\pub const bench = @import("bench");
+    ));
+}
 
-    try testing.expect(link > std.mem.find(u8, page, "</title>").?);
-    try testing.expect(link < std.mem.find(u8, page, "</head>").?);
-
-    const bare = try docs.withTheme(testing.allocator, "no head");
-    defer testing.allocator.free(bare);
-    try testing.expectEqualStrings("no head", bare);
+test "importsModule ignores files, comments and the modules of each program" {
+    try testing.expect(!docs.importsModule(
+        \\// @import("bench")
+        \\const std = @import("std");
+        \\const builtin = @import("builtin");
+        \\const root = @import("root");
+        \\const a = @import("a.zig");
+        \\const manifest = @import("build.zig.zon");
+        \\const text = "@import(\"bench\")";
+    ));
 }

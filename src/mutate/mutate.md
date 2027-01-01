@@ -95,11 +95,16 @@ limit the damage.
    compiler and of each test process. The footprint includes compressed and swapped
    memory, which the resident size does not include. By default, all programs together
    get half of the memory of the computer.
-2. **Run fewer processes when they need more memory.**
-3. **Stop the whole process group of a test.** A test can start other programs.
-4. **Delete files only in a directory that the tool made.** The work directory must be
+2. **Limit the time of every compiler run.** A compiler can hang and use no more
+   memory. A build of the whole project, and the `zig build` step that gives the
+   modules, get 600 s each. No earlier step gives a time to scale from. The step
+   runs your tests too. Set a higher `--build-timeout` for a very slow project. The
+   build of a single mutant gets 60 s plus ten times the shared build.
+3. **Run fewer processes when they need more memory.**
+4. **Stop the whole process group of a test.** A test can start other programs.
+5. **Delete files only in a directory that the tool made.** The work directory must be
    empty the first time.
-5. **Do not copy a work directory with the project.** A copy that holds itself has no
+6. **Do not copy a work directory with the project.** A copy that holds itself has no
    end.
 
 **Do not use `-fno-llvm` or `-fincremental` here.** With Zig 0.17.1 on Apple silicon,
@@ -193,6 +198,7 @@ and no test reaches 29 mutants.
 | `.parallel_process_count`           | `--jobs`         |
 | `.parallel_build_count`             | `--builds`       |
 | `.memory_megabytes_max`             | `--memory`       |
+| `.build_timeout_seconds`            | `--build-timeout` |
 | `.build_optimize_mode`              | `--optimize`     |
 | `.caught_mutants_percent_min`       | none             |
 
@@ -250,6 +256,7 @@ The time grows with the number of mutants and the number of tests. Use these opt
 | `--jobs <n>`         | Parallel processes. The default is the CPU count.                       |
 | `--builds <n>`       | Parallel builds of single mutants. The default is half of `--jobs`.     |
 | `--memory <MB>`      | Memory for all programs together. The default is half of the memory.    |
+| `--build-timeout <s>` | Time for each build of the whole project. The default is 600 s.        |
 | `--optimize safe`    | Faster tests and a slower build.                                        |
 
 `--since` and `--only` put only the selected mutants into the build. The build
@@ -301,7 +308,8 @@ mutant. Put `// mutate:skip` on a line to exclude its mutants.
   `--jobs 1`.
 - A mutant in code that only the compiler runs shows as "not reached".
 - Code in `tests` and `test` directories, `*_test.zig`, `*_tests.zig` and `build.zig`
-  gets no mutants.
+  gets no mutants. A `tests` directory that holds `tests.zig` is a module, so only
+  its `*_test.zig` files get none.
 - The tool copies the project without caches and without symbolic links. Large asset
   files make the copy slow.
 - It has no CI sharding.

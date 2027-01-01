@@ -20,7 +20,9 @@ const usage =
     \\  tests              run the tests, and fail when one never runs
     \\  mutate [root.zig]  run mutation tests
     \\  bench [command...] run programs many times and show their times
+    \\  trace <file>       show the time of each span of a trace file
     \\  docs [root.zig]    build the API pages, serve them and open them
+    \\  docs --check       check that the declarations have doc comments
     \\  callgraph          show who calls what, and what is recursive
     \\  init               make toolsx.zon with each setting
     \\
@@ -36,7 +38,7 @@ const usage =
     \\
 ;
 
-const Command = enum { check, lint, tests, mutate, bench, docs, callgraph, init, help };
+const Command = enum { check, lint, tests, mutate, bench, trace, docs, callgraph, init, help };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -97,6 +99,7 @@ fn run(context: commands.Context, command: Command, args: []const [:0]const u8) 
         .tests => return commands.testsCommand(context, args),
         .mutate => return commands.mutate(context, args, .standalone, null),
         .bench => return commands.bench(context, args),
+        .trace => return commands.trace(context, args),
         .docs => return commands.docs(context, args),
         .callgraph => return commands.callgraph(context, args),
         .init => return commands.initConfig(context, args),
@@ -119,15 +122,18 @@ test {
     _ = @import("callgraph/formats.zig");
     _ = @import("callgraph/graph.zig");
     _ = @import("callgraph/report.zig");
+    _ = @import("callgraph/setup.zig");
     _ = @import("callgraph/unused.zig");
     _ = @import("check.zig");
     _ = @import("style.zig");
     _ = @import("commands.zig");
     _ = @import("config.zig");
+    _ = @import("docs/check.zig");
     _ = @import("docs/docs.zig");
     _ = @import("lint/lint.zig");
     _ = @import("mutate/mutate.zig");
     _ = @import("project.zig");
-    _ = @import("unrun_tests/unrun_tests.zig");
+    _ = @import("trace/trace.zig");
+    _ = @import("tests/tests.zig");
     _ = @import("zig_build.zig");
 }

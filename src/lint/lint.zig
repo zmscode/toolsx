@@ -18,7 +18,17 @@ const zon = @import("stdx").zon;
 const project = @import("../project.zig");
 const style = @import("../style.zig");
 
-const Level = enum { allow, warn, reject, log };
+/// What happens to a finding.
+pub const Level = enum {
+    /// It is not checked.
+    allow,
+    /// It is printed.
+    warn,
+    /// It is printed, and the check fails.
+    reject,
+    /// It goes to the log file.
+    log,
+};
 
 pub const Rules = struct {
     formatting: struct { level: Level = .allow } = .{},
@@ -155,7 +165,7 @@ const File = struct {
 
         const start = file.tree.tokenStart(token);
         const at = file.tree.tokenLocation(0, token);
-        if (isAllowed(file.tree.source, at.line_start, rule)) return;
+        if (isAllowed(file.tree.source, at.line_start, "// lint:allow ", @tagName(rule))) return;
 
         try file.findings.append(file.arena, .{
             .start = start,
@@ -172,8 +182,17 @@ const File = struct {
     }
 };
 
-/// True when this line or the one above has `lint:allow <rule>: <reason>`.
-fn isAllowed(source: []const u8, line_start: usize, rule: Rule) bool {
+/// True when this line or the one above has `<marker><rule>: <reason>`.
+pub fn isAllowed(
+    /// The text of the file.
+    source: []const u8,
+    /// The offset of the first byte of the line.
+    line_start: usize,
+    /// The start of the comment, such as "// lint:allow ".
+    marker: []const u8,
+    /// The name of the rule.
+    rule: []const u8,
+) bool {
     const above_start = if (line_start == 0)
         0
     else if (std.mem.findScalarLast(u8, source[0 .. line_start - 1], '\n')) |newline|
@@ -184,13 +203,12 @@ fn isAllowed(source: []const u8, line_start: usize, rule: Rule) bool {
 
     var lines = std.mem.splitScalar(u8, source[above_start..line_end], '\n');
     while (lines.next()) |line| {
-        const marker = "// lint:allow ";
         const at = std.mem.find(u8, line, marker) orelse continue;
         const rest = line[at + marker.len ..];
         const colon = std.mem.findScalar(u8, rest, ':') orelse continue;
         const has_reason = std.mem.trim(u8, rest[colon + 1 ..], " \r").len > 0;
 
-        if (has_reason and std.mem.eql(u8, rest[0..colon], @tagName(rule))) return true;
+        if (has_reason and std.mem.eql(u8, rest[0..colon], rule)) return true;
     }
 
     return false;
@@ -497,7 +515,7 @@ fn isBuildFile(path: []const u8) bool {
 }
 
 /// The `.zig` files of `include`, each one time, sorted, so that the output is the same on each run.
-fn collectPaths(
+pub fn collectPaths(
     arena: Allocator,
     io: std.Io,
     include: []const []const u8,

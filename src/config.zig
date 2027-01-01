@@ -19,7 +19,7 @@ pub const file_name = "toolsx.zon";
 const old_names = [_][]const u8{ "lint.zon", "mutate.zon" };
 
 /// The name of each check of `toolsx check`.
-pub const Check = enum { lint, tests, mutate };
+pub const Check = enum { lint, tests, mutate, docs };
 
 /// Who runs a tool: a person, or `toolsx check`.
 pub const Caller = enum { standalone, check };
@@ -53,6 +53,7 @@ pub const CheckSettings = struct {
     settings_when_run_by_check: struct {
         lint: WhenRunByCheck(lint.Override) = .same_as_standalone,
         mutate: WhenRunByCheck(mutate.Override) = .same_as_standalone,
+        docs: WhenRunByCheck(docs.Override) = .same_as_standalone,
     } = .{},
 };
 
@@ -80,6 +81,18 @@ pub const Config = struct {
         const by_check = config.tools.check.settings_when_run_by_check.mutate;
 
         return resolve(config.tools.mutate, by_check, caller);
+    }
+
+    /// The settings of `docs` for this caller.
+    pub fn docsSettings(
+        /// The whole file.
+        config: Config,
+        /// Who runs the tool.
+        caller: Caller,
+    ) docs.Config {
+        const by_check = config.tools.check.settings_when_run_by_check.docs;
+
+        return resolve(config.tools.docs, by_check, caller);
     }
 };
 
@@ -116,7 +129,7 @@ pub const template =
     \\    .tools = .{
     \\        .check = .{
     \\            // The checks, in order. Empty means .lint and .tests. You can
-    \\            // add .mutate.
+    \\            // add .mutate and .docs.
     \\            // .tools_to_run_in_order = .{},
     \\
     \\            // How a tool behaves in `check`. `.same_as_standalone` uses its
@@ -124,6 +137,7 @@ pub const template =
     \\            .settings_when_run_by_check = .{
     \\                // .lint = .same_as_standalone,
     \\                // .mutate = .same_as_standalone,
+    \\                // .docs = .same_as_standalone,
     \\            },
     \\        },
     \\
@@ -165,6 +179,8 @@ pub const template =
     \\            // .parallel_build_count = null,
     \\            // null uses half of the memory of the computer.
     \\            // .memory_megabytes_max = null,
+    \\            // The most time for a build of the whole project. null means 600.
+    \\            // .build_timeout_seconds = null,
     \\            // .debug or .safe. .safe gives faster tests and a slower build.
     \\            // .build_optimize_mode = .debug,
     \\            // The run fails below this share of caught mutants. null sets no limit.
@@ -197,6 +213,18 @@ pub const template =
     \\            // 0 selects a free port.
     \\            // .server_port = 47180,
     \\            // .open_in_browser_after_start = true,
+    \\        
+    \\            // The rules of `toolsx docs --check`. A rule that you remove from
+    \\            // this list is .allow. One exception:
+    \\            // `// docs:allow <rule>: <reason>` on the line or above.
+    \\            .rules = .{
+    \\                .module_comment = .reject,
+    \\                .declarations = .reject,
+    \\                .members = .warn,
+    \\                .parameters = .warn,
+    \\                .private_globals = .allow,
+    \\                .examples = .allow,
+    \\            },
     \\        },
     \\    },
     \\}

@@ -34,7 +34,7 @@ pub const Node = struct {
     /// Null for a function with no body of its own, such as an `inline` function.
     source: ?Source,
     kind: NodeKind,
-    /// The number of calls to a target that only run time knows.
+    /// The number of calls through a value for which no function is known.
     indirect_call_count: u32 = 0,
     /// True for an instance that the compiler named with a number. The number
     /// means nothing in a different program.
@@ -47,6 +47,9 @@ pub const EdgeKind = enum {
     inline_call,
     /// The address is used, but not called here.
     reference,
+    /// A call through a value, and `to` is a function of the same type whose
+    /// address is used.
+    may_call,
 };
 
 /// One use of `to` in `from`.
@@ -70,6 +73,8 @@ pub const ParseError = Allocator.Error || error{
     BadSource,
     /// The text ends in a block.
     Truncated,
+    /// A call through a value has no type. The compiler has an older patch.
+    OldPatch,
 };
 
 /// Reads the AIR of one program. Other lines, such as compile errors, are skipped.
@@ -88,6 +93,7 @@ pub const ParseError = Allocator.Error || error{
 /// - `error.MissingSource`: the compiler does not have the patch.
 /// - `error.BadSource`: a `# Source:` line is not complete.
 /// - `error.Truncated`: the text ends in a block.
+/// - `error.OldPatch`: a call through a value has no type.
 /// - `error.OutOfMemory`: `arena` has no memory.
 pub fn parse(
     /// An arena, because the function frees nothing.
@@ -99,11 +105,13 @@ pub fn parse(
     // A use can come before its target, so the nodes come first.
     try reader.declare(text);
     try reader.connect(text);
+    try reader.linkValueCalls();
 
     return .{ .nodes = reader.nodes.items, .edges = reader.edges.keys() };
 }
 
 const source_prefix = "# Source: ";
+const type_prefix = "# Type: ";
 const function_prefix = "# Begin Function AIR: ";
 const value_prefix = "# Begin Value: ";
 const end_prefix = "# End ";
@@ -137,10 +145,17 @@ const Reader = struct {
     /// one block two times.
     functions: std.StringHashMapUnmanaged(NodeIndex) = .empty,
     values: std.StringHashMapUnmanaged(NodeIndex) = .empty,
+    /// The signature of each function that has a block.
+    signatures: std.AutoHashMapUnmanaged(NodeIndex, []const u8) = .empty,
+    /// Each call through a value, by its caller and its signature.
+    value_calls: std.ArrayList(ValueCall) = .empty,
+
+    const ValueCall = struct { owner: NodeIndex, signature: []const u8 };
 
     /// Makes a node for each block.
     fn declare(reader: *Reader, text: []const u8) ParseError!void {
         var source: ?[]const u8 = null;
+        var fn_type: ?[]const u8 = null;
         var in_block = false;
         var lines = std.mem.splitScalar(u8, text, '\n');
         while (lines.next()) |line| {
@@ -149,15 +164,18 @@ const Reader = struct {
                 continue;
             }
             if (std.mem.startsWith(u8, line, source_prefix)) source = line;
+            if (std.mem.startsWith(u8, line, type_prefix)) fn_type = line[type_prefix.len..];
             const header = Header.read(line) orelse continue;
-            try reader.declareOne(header, source orelse return error.MissingSource);
+            const node = try reader.declareOne(header, source orelse return error.MissingSource);
+            if (fn_type) |found| try reader.signatures.put(reader.arena, node, try signature(reader.arena, found));
             source = null;
+            fn_type = null;
             in_block = true;
         }
         if (in_block) return error.Truncated;
     }
 
-    fn declareOne(reader: *Reader, header: Header, source_line: []const u8) ParseError!void {
+    fn declareOne(reader: *Reader, header: Header, source_line: []const u8) ParseError!NodeIndex {
         const source = try readSource(source_line);
         const name = try std.mem.concat(reader.arena, u8, &.{ source.module, "/", header.fqn });
         const map = switch (header.kind) {
@@ -176,6 +194,8 @@ const Reader = struct {
             });
         }
         try reader.names.put(reader.arena, name, entry.value_ptr.*);
+
+        return entry.value_ptr.*;
     }
 
     fn addNode(reader: *Reader, node: Node) Allocator.Error!NodeIndex {
@@ -208,7 +228,7 @@ const Reader = struct {
         }
     }
 
-    fn readLine(reader: *Reader, block: *Block, line: []const u8) Allocator.Error!void {
+    fn readLine(reader: *Reader, block: *Block, line: []const u8) ParseError!void {
         const text = std.mem.trimStart(u8, line, " ");
         const indent = line.len - text.len;
         if (block.kind == .value) return reader.readOperands(block.owner, text);
@@ -237,10 +257,12 @@ const Reader = struct {
     }
 
     /// Reads the operands of a call: the target, then the arguments.
-    fn readCall(reader: *Reader, owner: NodeIndex, operands: []const u8) Allocator.Error!void {
+    fn readCall(reader: *Reader, owner: NodeIndex, operands: []const u8) ParseError!void {
         // A target that is an instruction, such as `%4`, is known at run time only.
         if (!std.mem.startsWith(u8, operands, "<")) {
-            reader.nodes.items[@backingInt(owner)].indirect_call_count += 1;
+            const found = calleeType(operands) orelse return error.OldPatch;
+            const call: ValueCall = .{ .owner = owner, .signature = try signature(reader.arena, found) };
+            try reader.value_calls.append(reader.arena, call);
             return reader.readOperands(owner, operands);
         }
         const split = std.mem.find(u8, operands, ">, [") orelse operands.len;
@@ -294,6 +316,28 @@ const Reader = struct {
         }
 
         return null;
+    }
+
+    /// Gives each call through a value an edge to each function that it can
+    /// reach: one of the same signature whose address is used. A call with none
+    /// is counted on its caller.
+    fn linkValueCalls(reader: *Reader) Allocator.Error!void {
+        var candidates: std.StringHashMapUnmanaged(std.ArrayList(NodeIndex)) = .empty;
+        var taken: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty;
+        for (reader.edges.keys()) |edge| {
+            if (edge.kind != .reference) continue;
+            const found = reader.signatures.get(edge.to) orelse continue;
+            if ((try taken.getOrPut(reader.arena, edge.to)).found_existing) continue;
+            const entry = try candidates.getOrPutValue(reader.arena, found, .empty);
+            try entry.value_ptr.append(reader.arena, edge.to);
+        }
+        for (reader.value_calls.items) |call| {
+            const targets = candidates.get(call.signature) orelse {
+                reader.nodes.items[@backingInt(call.owner)].indirect_call_count += 1;
+                continue;
+            };
+            for (targets.items) |target| try reader.addEdge(call.owner, target, .may_call);
+        }
     }
 
     fn addEdge(reader: *Reader, from: NodeIndex, to: NodeIndex, kind: EdgeKind) Allocator.Error!void {
@@ -383,6 +427,47 @@ const Scanner = struct {
         return null;
     }
 };
+
+/// The type in the operands of a call through a value, such as
+/// `%4!: fn (u32) void, [..])`. Null when there is none.
+fn calleeType(operands: []const u8) ?[]const u8 {
+    const colon = std.mem.find(u8, operands, ": ") orelse return null;
+    const rest = operands[colon + 2 ..];
+    var depth: usize = 0;
+    for (rest, 0..) |byte, index| {
+        switch (byte) {
+            '(', '{', '[' => depth += 1,
+            ')', '}', ']' => depth -|= 1,
+            ',' => if (depth == 0 and std.mem.startsWith(u8, rest[index..], ", [")) return rest[0..index],
+            else => {},
+        }
+    }
+
+    return null;
+}
+
+/// A function type without its error set. Zig can give a function to a pointer
+/// with a wider set, such as `anyerror`, so the sets must not decide.
+fn signature(arena: Allocator, fn_type: []const u8) Allocator.Error![]const u8 {
+    var depth: usize = 0;
+    // The last space outside all brackets starts the return type.
+    var space: usize = 0;
+    for (fn_type, 0..) |byte, index| {
+        switch (byte) {
+            '(', '{', '[' => depth += 1,
+            ')', '}', ']' => depth -|= 1,
+            ' ' => if (depth == 0) {
+                space = index;
+            },
+            '!' => if (depth == 0) {
+                return std.mem.concat(arena, u8, &.{ fn_type[0 .. space + 1], fn_type[index..] });
+            },
+            else => {},
+        }
+    }
+
+    return fn_type;
+}
 
 /// The index after the string literal that starts at `start`.
 fn stringEnd(text: []const u8, start: usize) usize {

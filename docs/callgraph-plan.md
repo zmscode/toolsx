@@ -195,7 +195,7 @@ it takes 0.5 s.
 - A failed build step makes the answer say that it is incomplete, in text, JSON
   (`failed_steps`) and DOT. The exit code is then 1.
 - `zig build callgraph-check -Dzig-air=<path>` compares the graph of
-  `testdata/callgraph`, with one of each kind of call, with `expected.dot`. Run it
+  `src/callgraph/check`, with one of each kind of call, with `expected.dot`. Run it
   for each new Zig version or patch.
 - Errors go to standard error.
 - Each function has the same name in each run.
@@ -205,16 +205,15 @@ it takes 0.5 s.
 
 ### Compiler setup
 
-Each person must now build a compiler, and again for each Zig version.
+Done: `toolsx callgraph --setup` builds the compiler, checks the graph of the
+project in `src/callgraph/check` and keeps it in the cache. The name of its
+directory has the Zig version and a sum of the patch. On macOS it took about 4
+minutes. Each person still builds, and again for each Zig version.
 
-1. **`toolsx callgraph --setup`.** Put `zig.patch` and the build steps in the
-   binary. Keep the compiler in `~/.cache/toolsx/zig-air/<zig version>`, and find
-   it there with no setting. Run the checks of `callgraph-check` after the build.
-   _Done when:_ one command on a new computer makes `toolsx callgraph` work.
-2. **Prebuilt compilers.** CI builds one for each Zig version and platform, and
+1. **Prebuilt compilers.** CI builds one for each Zig version and platform, and
    puts it in a GitHub release. `--setup` downloads it, checks a SHA-256 that is
    in `toolsx`, and builds from source only when there is none.
-3. **A job for new Zig versions.** It applies `zig.patch` to each new Zig and runs
+2. **A job for new Zig versions.** It applies `zig.patch` to each new Zig and runs
    `callgraph-check`.
 
 ### Calls through a value
@@ -247,7 +246,7 @@ patch, the build steps and the reader for that version.
 
 Done: each compile with the patched compiler stops after 600 s, and tests give
 `air.parse` cut, changed and random text. The `--path` failure did not come back
-in 200 runs on `testdata/callgraph` and 84 runs on `toolsx`, so its cause stays
+in 200 runs on `src/callgraph/check` and 84 runs on `toolsx`, so its cause stays
 unknown.
 
 1. **Try Linux and x86_64.** The tool never ran there. For x86_64 it adds
@@ -287,10 +286,9 @@ this before you design the key. A key that misses a file gives old answers.
 
 | Order | Work                          | Why                                     |
 | ----- | ----------------------------- | --------------------------------------- |
-| 1     | Compiler setup, step 1        | Without it, few people use the tool     |
-| 2     | Calls through a value         | An answer must not miss callers         |
-| 3     | Compiler setup, steps 2 and 3 | The tool keeps working with new Zig     |
-| 4     | The rest                      | As needed                               |
+| 1     | Calls through a value         | An answer must not miss callers         |
+| 2     | Compiler setup, steps 1 and 2 | The tool keeps working with new Zig     |
+| 3     | The rest                      | As needed                               |
 
 ## Later, only if needed
 

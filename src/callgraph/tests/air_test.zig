@@ -81,18 +81,52 @@ test "parse gives the calls in an inline block to the inline function" {
     try expectEdge(program, "root/a.main", "root/a.after", .call);
 }
 
-test "parse counts a call through a value and reads its arguments" {
+/// A block of a function that has a `# Type:` line.
+inline fn typed(comptime name: []const u8, comptime line: []const u8, comptime fn_type: []const u8) []const u8 {
+    return "# Source: root:a.zig:" ++ line ++ "\n# Type: " ++ fn_type ++ "\n# Begin Function AIR: " ++ name ++
+        ":\n# End Function AIR: " ++ name ++ "\n\n";
+}
+
+test "parse counts a call through a value with no function of its type" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const text = function("a.main", "9",
-        \\  %5!= call(%4!, [<*const fn () void, &root/a.callback>])
+        \\  %5!= call(%4!: fn (u32) void, [<*const fn () void, &root/a.callback>])
         \\
-    ) ++ function("a.callback", "1", "");
+    ) ++ typed("a.callback", "1", "fn () void");
     const program = try air.parse(arena.allocator(), text);
 
     try testing.expectEqual(1, program.nodes[0].indirect_call_count);
     try testing.expectEqual(1, program.edges.len);
     try expectEdge(program, "root/a.main", "root/a.callback", .reference);
+}
+
+test "parse links a call through a value to each function of its type that has its address taken" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // The pointer has a wider error set than the function.
+    const text = function("a.main", "9",
+        \\  %1!= store(%0, <*const fn (u32, [2]u8) anyerror!void, &root/a.taken>)
+        \\  %2!= store(%0, <*const fn () void, &root/a.other>)
+        \\  %5!= call(%4!: fn (u32, [2]u8) anyerror!void, [<u32, 1>, %3!])
+        \\
+    ) ++ typed("a.taken", "1", "fn (u32, [2]u8) error{Bad}!void") ++
+        typed("a.free", "2", "fn (u32, [2]u8) error{Bad}!void") ++ typed("a.other", "3", "fn () void");
+    const program = try air.parse(arena.allocator(), text);
+
+    try expectEdge(program, "root/a.main", "root/a.taken", .may_call);
+    // `a.free` has the type, but nothing takes its address.
+    try testing.expectError(error.EdgeNotFound, expectEdge(program, "root/a.main", "root/a.free", .may_call));
+    try testing.expectError(error.EdgeNotFound, expectEdge(program, "root/a.main", "root/a.other", .may_call));
+    try testing.expectEqual(0, program.nodes[0].indirect_call_count);
+}
+
+test "parse rejects a call through a value with no type" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const text = function("a.main", "9", "  %5!= call(%4!, [])\n");
+
+    try testing.expectError(error.OldPatch, air.parse(arena.allocator(), text));
 }
 
 test "parse separates the target of a call from a function argument" {

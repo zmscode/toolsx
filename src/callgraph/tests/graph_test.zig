@@ -201,3 +201,23 @@ test "view gives the same text for each order of the programs" {
         try testing.expectEqualSlices(air.Edge, &.{edge(0, 1, .call)}, viewed.edges);
     }
 }
+
+test "view says that a chain with a call through a value only may call" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // `a` calls the hidden `b`, which may call `c` through a value.
+    const program: air.Program = .{ .nodes = &four, .edges = &.{ edge(0, 1, .call), edge(1, 2, .may_call) } };
+    const viewed = try graph_file.view(arena.allocator(), program, &.{ true, false, true, false });
+
+    try testing.expectEqualSlices(air.Edge, &.{edge(0, 1, .may_call)}, viewed.edges);
+}
+
+test "view takes no address through a call through a value" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // `a` has the address of the hidden `b`, which may call `c`.
+    const program: air.Program = .{ .nodes = &four, .edges = &.{ edge(0, 1, .reference), edge(1, 2, .may_call) } };
+    const viewed = try graph_file.view(arena.allocator(), program, &.{ true, false, true, false });
+
+    try testing.expectEqual(0, viewed.edges.len);
+}

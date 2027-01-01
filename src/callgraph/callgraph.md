@@ -16,17 +16,19 @@ toolsx callgraph --format=dot --callees=main.main --depth=3 > calls.dot
 The release compiler of Zig cannot write the calls. `callgraph` needs a Zig
 compiler with [zig.patch](zig.patch), which has the same version as your `zig`.
 The patch makes `--verbose-air` write the analysed code of each function. Build
-that compiler with [build-compiler.sh](build-compiler.sh), from the `toolsx`
-source:
+that compiler one time:
 
 ```bash
-sh src/callgraph/build-compiler.sh
-export TOOLSX_ZIG_AIR=~/.local/zig-air/zig
+toolsx callgraph --setup
 ```
 
-The script downloads the source of Zig, applies the patch and builds. It takes
-some minutes and about 4 GB of memory. Give it a directory to put the compiler
-in a different place.
+It downloads the source of Zig, applies the patch and builds. It takes some
+minutes and about 4 GB of memory. It then checks that `callgraph` gives the
+right graph of a small project, and keeps the compiler only when it does. The
+compiler is in `~/.cache/toolsx/zig-air`, or below `XDG_CACHE_HOME`. A new Zig
+version or a new patch needs `--setup` again.
+
+To build without `toolsx`, run [build-compiler.sh](build-compiler.sh).
 
 `callgraph` takes the compiler from the first of these:
 
@@ -34,9 +36,9 @@ in a different place.
 2. The environment variable `TOOLSX_ZIG_AIR`.
 3. `.tools.callgraph.compiler_path` in `toolsx.zon`. A path there cannot start
    with `~`. It is often wrong on a different computer.
+4. The compiler that `--setup` built.
 
-After you build a compiler, check that `callgraph` can read it. Run this in the
-`toolsx` source:
+To check a compiler that you built by hand, run this in the `toolsx` source:
 
 ```bash
 zig build callgraph-check -Dzig-air=<full path of the compiler>

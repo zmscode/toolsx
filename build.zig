@@ -44,16 +44,21 @@ pub fn build(b: *std.Build) void {
 /// `zig build callgraph-check` compares the graph of a small project with the
 /// expected one. It is not part of `test`, as it needs the patched compiler.
 fn addCallgraphCheck(b: *std.Build, exe: *std.Build.Step.Compile) void {
-    const step = b.step("callgraph-check", "Check the graph of testdata/callgraph. Needs -Dzig-air");
+    const step = b.step("callgraph-check", "Check the graph of a small project. Needs -Dzig-air");
     const compiler = b.option([]const u8, "zig-air", "The full path of the patched compiler") orelse {
         step.dependOn(&b.addFail("give the patched compiler with -Dzig-air=<path>").step);
         return;
     };
     const check = b.addRunArtifact(exe);
     check.addArgs(&.{ "callgraph", b.fmt("--compiler={s}", .{compiler}), "--format=dot" });
-    check.setCwd(b.path("testdata/callgraph"));
+    // The files end with `.in` in the source, so no tool takes them for code of
+    // `toolsx`.
+    const project = b.addWriteFiles();
+    _ = project.addCopyFile(b.path("src/callgraph/check/build.zig.in"), "build.zig");
+    _ = project.addCopyFile(b.path("src/callgraph/check/main.zig.in"), "src/main.zig");
+    check.setCwd(project.getDirectory());
     // The compiler can change with the same path.
     check.has_side_effects = true;
-    check.expectStdOutEqual(@embedFile("testdata/callgraph/expected.dot"));
+    check.expectStdOutEqual(@embedFile("src/callgraph/check/expected.dot"));
     step.dependOn(&check.step);
 }

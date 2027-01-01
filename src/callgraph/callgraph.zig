@@ -213,6 +213,10 @@ fn compile(
     const program = air.parse(arena, result.stderr) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.MissingSource => return fail("{s} does not have the patch of callgraph", .{compiler}),
+        error.OldPatch => return fail(
+            "{s} has an older patch of callgraph. Build it again with `toolsx callgraph --setup`",
+            .{compiler},
+        ),
         error.BadSource, error.Truncated => return fail("cannot read the AIR: {t}", .{err}),
     };
     // A compiler without debug extensions accepts the flag and writes nothing.

@@ -71,7 +71,16 @@ pub fn write(
     const report: Report = try .init(arena, terminal, program, options);
     switch (query) {
         .summary => try writeSummary(report),
-        .cycles => try writeCycles(report),
+        .cycles => {
+            try writeCycles(report);
+            // A group has only certain calls.
+            for (program.edges) |edge| {
+                if (edge.kind != .may_call) continue;
+                try terminal.writer.writeAll("note: calls through a value are not counted here.\n");
+                break;
+            }
+            try writeUnknown(report);
+        },
         .callees => |name| {
             const node = try findOne(report, name) orelse return 1;
             try writeTree(report, report.graph, node, options.depth);
@@ -79,6 +88,7 @@ pub fn write(
         .callers => |name| {
             const node = try findOne(report, name) orelse return 1;
             try writeTree(report, try reversed(report), node, options.depth);
+            try writeUnknown(report);
         },
         .path => |ends| {
             const from = try findOne(report, ends.from) orelse return 1;
@@ -242,6 +252,7 @@ fn noteOf(kind: air.EdgeKind) []const u8 {
         .call => "",
         .inline_call => "inline",
         .reference => "reference",
+        .may_call => "may call",
     };
 }
 
@@ -286,7 +297,19 @@ fn writeTree(report: Report, graph: Graph, root: NodeIndex, depth: u32) WriteErr
 /// that only has the address, so it comes first.
 pub fn shortest(report: Report, from: NodeIndex, to: NodeIndex) Allocator.Error!?[]const NodeIndex {
     return try report.graph.path(report.arena, from, to, graph_file.calls) orelse
+        try report.graph.path(report.arena, from, to, graph_file.may_calls) orelse
         try report.graph.path(report.arena, from, to, graph_file.uses);
+}
+
+/// Says that the answer can miss calls, when a call through a value has no known
+/// target.
+fn writeUnknown(report: Report) WriteError!void {
+    var count: usize = 0;
+    for (report.program.nodes) |node| count += node.indirect_call_count;
+    if (count == 0) return;
+    const form = "note: calls through a value with no known target: {d}. The answer can be incomplete.";
+    try style.print(report.terminal, .note, form, .{count});
+    try report.terminal.writer.writeByte('\n');
 }
 
 /// The recursive groups, without those that are on purpose.
@@ -323,6 +346,7 @@ fn isAllowed(report: Report, group: []const NodeIndex) bool {
 fn writePath(report: Report, from: NodeIndex, to: NodeIndex) WriteError!u8 {
     const chain = try shortest(report, from, to) orelse {
         try report.terminal.writer.writeAll("there is no path\n");
+        try writeUnknown(report);
 
         return 1;
     };
@@ -413,7 +437,8 @@ fn writeMostCalled(report: Report) WriteError!void {
         // Two kinds of edge can come from one caller.
         var callers: std.AutoHashMapUnmanaged(NodeIndex, void) = .empty;
         for (back.linksOf(node_index)) |link| {
-            if (link.node != node_index) try callers.put(report.arena, link.node, {});
+            if (link.node == node_index or link.kind == .may_call) continue;
+            try callers.put(report.arena, link.node, {});
         }
         if (callers.count() > 1) {
             try called.append(report.arena, .{ .node = node_index, .caller_count = callers.count() });

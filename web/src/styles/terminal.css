@@ -1,0 +1,616 @@
+/* One look for all themes: a manual page from an old web site, in a terminal.
+   A theme gives only the colours. No layer, so that it wins over the others. */
+
+:root {
+	--font-sans: "Martian Nerd", ui-monospace, Menlo, monospace;
+	--box-border-color: var(--line);
+	--box-border-width: 1px;
+}
+
+body,
+body * {
+	font-family: var(--font-sans);
+	border-radius: 0 !important;
+	box-shadow: none !important;
+	letter-spacing: 0 !important;
+}
+body {
+	font-size: 14px;
+	line-height: 24px;
+}
+::highlight(find) {
+	background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+::highlight(here) {
+	background: var(--accent);
+	color: var(--canvas);
+}
+.kind {
+	display: inline-block;
+	width: 1ch;
+	flex-shrink: 0;
+	text-align: center;
+	font-weight: 700;
+}
+
+/* A link is underlined, and a word that does something is in brackets. */
+.word,
+.file-link,
+.copy {
+	color: var(--accent);
+	cursor: pointer;
+}
+button.word::before,
+a.word::before,
+.tab::before {
+	content: "[";
+}
+button.word::after,
+a.word::after,
+.tab::after {
+	content: "]";
+}
+.word:hover,
+.file-link:hover,
+.tab:hover,
+.tile:hover,
+.side-row:hover,
+.toc-line:hover,
+.index-link:hover {
+	background: var(--ink);
+	color: var(--canvas);
+}
+.prose a,
+a.ref,
+.index-link,
+.meta a,
+header h1 a,
+.listing a {
+	color: var(--accent);
+	text-decoration: underline;
+}
+
+.menu {
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 30;
+	display: flex;
+	align-items: center;
+	gap: 1ch;
+	height: 40px;
+	padding: 0 1ch;
+	overflow: hidden;
+	white-space: nowrap;
+	background: var(--canvas);
+	border-bottom: 3px double var(--line);
+}
+.menu-name {
+	margin-right: 1ch;
+	font-weight: 800;
+}
+.theme select {
+	background: var(--canvas);
+	color: var(--accent);
+	cursor: pointer;
+}
+
+.page {
+	max-width: 92ch;
+	padding-bottom: 2rem;
+}
+.man-rule {
+	display: flex;
+	justify-content: space-between;
+	gap: 2ch;
+	margin: 1rem 0;
+}
+.man-foot {
+	margin-top: 3rem;
+	border-top: 3px double var(--line);
+	padding-top: 8px;
+}
+
+/* A section: its name at the margin, and all below it set in. */
+main .heading,
+main .prose h2 {
+	margin: 24px 0 0;
+	padding: 0;
+	border: 0;
+	font-size: 14px;
+	font-weight: 800;
+	text-transform: uppercase;
+	color: var(--ink);
+}
+.indent,
+main [role="tabpanel"] > :not(.heading, section, div:has(.heading)),
+main [role="tabpanel"] section > :not(.heading),
+main [role="tabpanel"] div:has(> .heading) > :not(.heading) {
+	margin-left: 5ch;
+}
+.meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 3ch;
+	color: var(--muted);
+}
+.meta .flex {
+	gap: 1ch;
+}
+.meta .word {
+	color: var(--accent);
+}
+.meta .word:hover {
+	color: var(--canvas);
+}
+main .count {
+	background: none;
+	padding: 0;
+}
+main .count::before {
+	content: "(";
+}
+main .count::after {
+	content: ")";
+}
+main .prose h3,
+main .label,
+main .card-head h3 {
+	font-size: 14px;
+	font-style: normal;
+	font-weight: 700;
+	color: var(--ink);
+}
+.lead,
+.prose,
+.member p {
+	font-size: 14px;
+	line-height: 24px;
+}
+.prose :not(pre) > code,
+.cause code {
+	padding: 0;
+	background: none;
+	font-size: 1em;
+	font-weight: 700;
+}
+.code-block,
+.prose pre {
+	border: 1px dashed var(--line);
+	background: var(--code);
+	font-size: 14px;
+}
+.code-block pre {
+	font-size: 14px;
+	white-space: pre-wrap;
+}
+.copy {
+	position: absolute;
+	top: 4px;
+	right: 1ch;
+	font-size: 12px;
+	opacity: 0;
+}
+.group:hover .copy,
+.copy:focus-visible {
+	opacity: 1;
+}
+
+.tabs {
+	display: flex;
+	gap: 1ch;
+	margin-top: 16px;
+	border-bottom: 1px dashed var(--line);
+}
+.tab {
+	color: var(--accent);
+	cursor: pointer;
+}
+.tab[data-state="active"] {
+	background: var(--ink);
+	color: var(--canvas);
+}
+
+/* Tables have the lines of a terminal. */
+.pair-box,
+.errors,
+main dl {
+	border: 1px solid var(--line);
+	background: none;
+}
+.card {
+	margin-top: 16px;
+	border: 0;
+	background: none;
+	overflow: visible;
+}
+.card-head {
+	border: 0;
+	border-bottom: 1px dashed var(--line);
+	padding: 0;
+	background: none;
+}
+.card > div:last-child {
+	padding: 8px 0 0 5ch;
+}
+.key-cell {
+	background: none;
+	font-weight: 700;
+}
+.error-head {
+	background: none;
+	font-weight: 700;
+}
+
+/* A box with its name on the top line. */
+.framed {
+	margin-top: 4px;
+}
+.box-title {
+	position: absolute;
+	top: 0;
+	left: 2ch;
+	padding: 0 1ch;
+	background: var(--canvas);
+	font-weight: 700;
+	line-height: 24px;
+	text-transform: uppercase;
+	font-size: 12px;
+}
+
+.filter-box {
+	display: flex;
+	gap: 1ch;
+	margin: 8px 12px;
+	border-bottom: 1px dashed var(--line);
+}
+.tile {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.side-row,
+.toc-line {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	gap: 1ch;
+	text-align: left;
+}
+.tile[aria-current],
+.side-row[aria-current],
+.toc-line[aria-current] {
+	background: var(--ink);
+	color: var(--canvas);
+}
+.tile[aria-current] *,
+.side-row[aria-current] *,
+.toc-line[aria-current] * {
+	color: var(--canvas);
+}
+/* The types of a module, as the output of `tree`. */
+.inside > li {
+	position: relative;
+	padding-left: 3ch;
+}
+.inside > li::before {
+	content: "├─";
+	position: absolute;
+	left: 0;
+	color: var(--muted);
+}
+.inside > li:last-child::before {
+	content: "└─";
+}
+.toc {
+	position: fixed;
+	top: 48px;
+	right: 8px;
+	bottom: 32px;
+	width: 15rem;
+	overflow-y: auto;
+	font-size: 12px;
+}
+
+/* The first page is one list: a name, then what it does. */
+ul.stagger {
+	display: block;
+	margin-left: 5ch;
+}
+.lift {
+	border: 0;
+	padding: 0;
+	background: none;
+}
+.lift > .kind {
+	display: none;
+}
+.lift > span {
+	display: grid;
+	grid-template-columns: 12ch 1fr;
+	gap: 0 2ch;
+}
+.lift > span > span {
+	margin: 0;
+	display: block;
+	font-size: 14px;
+	line-height: 24px;
+}
+.lift > span > span:first-child {
+	color: var(--accent);
+	text-decoration: underline;
+}
+.lift > span > span:nth-child(3) {
+	display: none;
+}
+.listing {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+	gap: 2ch;
+}
+
+dialog {
+	border: 3px double var(--ink) !important;
+}
+.preview {
+	border: 1px solid var(--ink);
+}
+.sheet {
+	top: 40px;
+}
+.hint {
+	position: fixed;
+	z-index: 60;
+	padding: 0 2px;
+	background: var(--accent);
+	color: var(--canvas);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 700;
+	text-transform: uppercase;
+}
+
+/* The terminal: a window as the reader's Ghostty draws it. Its sizes are from a
+   picture of that window. */
+.ghostty {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	/* `!important`: a rule above removes round corners and shadows. */
+	border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+	border-radius: 14px !important;
+	background: color-mix(in srgb, var(--canvas) 86%, transparent);
+	backdrop-filter: blur(30px);
+	box-shadow: 0 24px 60px rgb(0 0 0 / 0.5) !important;
+}
+.ghostty-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	height: 34px;
+	padding: 0 9px;
+	color: var(--muted);
+	font: 700 13px -apple-system, system-ui, sans-serif;
+}
+.lights {
+	display: flex;
+	gap: 9px;
+	margin-right: 19px;
+}
+.lights > * {
+	display: block;
+	width: 14px;
+	height: 14px;
+	padding: 0;
+	border-radius: 50% !important;
+	background: #ff5f57;
+}
+.lights > :nth-child(2) {
+	background: #febc2e;
+}
+.lights > :nth-child(3) {
+	background: #28c840;
+}
+/* As on macOS: the marks show while the pointer is on one of the three. */
+.lights svg {
+	width: 14px;
+	height: 14px;
+	fill: none;
+	stroke: rgb(0 0 0 / 0.6);
+	stroke-width: 1.6;
+	opacity: 0;
+}
+.lights:hover svg,
+.lights:focus-within svg {
+	opacity: 1;
+}
+.ghostty-screen {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+}
+/* Placed, so that its height is known when the terminal measures it. */
+.term-host {
+	position: absolute;
+	inset: 12px 10px 12px 16px;
+	overflow: hidden;
+}
+.term-host .xterm,
+.term-host .xterm-screen {
+	position: relative;
+}
+/* The window behind gives the colour. */
+.term-host .xterm-viewport,
+.term-host .xterm-scrollable-element {
+	background: transparent !important;
+}
+.cursor-trail {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	pointer-events: none;
+}
+.desktop {
+	position: relative;
+	isolation: isolate;
+	display: grid;
+	place-items: center;
+	height: 100vh;
+	overflow: hidden;
+	background: var(--surface);
+}
+.desktop .ghostty {
+	position: relative;
+	width: min(1160px, 100vw - 24px);
+	height: min(700px, 100vh - 48px);
+}
+/* The window grows for the TUI. */
+.desktop .ghostty {
+	transition:
+		width 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
+		height 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.desktop .ghostty-big {
+	width: calc(100vw - 24px);
+	height: calc(100vh - 24px);
+}
+.ghostty-drop.ghostty-big {
+	height: 100vh;
+}
+/* A dragged edge follows the pointer at once. */
+.desktop .ghostty-dragged {
+	transition: none;
+}
+.resize {
+	position: absolute;
+	z-index: 5;
+	touch-action: none;
+}
+.resize-n,
+.resize-s {
+	inset-inline: 12px;
+	height: 6px;
+	cursor: ns-resize;
+}
+.resize-e,
+.resize-w {
+	inset-block: 12px;
+	width: 6px;
+	cursor: ew-resize;
+}
+.resize-n,
+.resize-ne,
+.resize-nw {
+	top: 0;
+}
+.resize-s,
+.resize-se,
+.resize-sw {
+	bottom: 0;
+}
+.resize-e,
+.resize-ne,
+.resize-se {
+	right: 0;
+}
+.resize-w,
+.resize-nw,
+.resize-sw {
+	left: 0;
+}
+.resize-ne,
+.resize-nw,
+.resize-se,
+.resize-sw {
+	/* Larger than the round corner, which takes no pointer outside its curve. */
+	width: 20px;
+	height: 20px;
+	cursor: nesw-resize;
+}
+.resize-nw,
+.resize-se {
+	cursor: nwse-resize;
+}
+/* The quick terminal of Ghostty comes down from the top. */
+.ghostty-drop {
+	position: fixed;
+	inset: 0 0 auto;
+	height: 62vh;
+	z-index: 45;
+	border-width: 0 0 1px;
+	border-radius: 0 0 14px 14px !important;
+	background: color-mix(in srgb, var(--canvas) 92%, transparent);
+	animation: drop 160ms ease-out;
+}
+@keyframes drop {
+	from {
+		translate: 0 -100%;
+	}
+}
+
+.status {
+	position: fixed;
+	inset: auto 0 0;
+	z-index: 40;
+	display: flex;
+	justify-content: space-between;
+	gap: 2ch;
+	padding: 0 1ch;
+	background: var(--ink);
+	color: var(--canvas);
+	white-space: nowrap;
+}
+.cursor {
+	display: inline-block;
+	width: 1ch;
+	height: 16px;
+	margin-left: 1ch;
+	vertical-align: -3px;
+	background: var(--canvas);
+	animation: blink 1s steps(1) infinite;
+}
+@keyframes blink {
+	50% {
+		opacity: 0;
+	}
+}
+.prompt {
+	display: flex;
+	flex: 1;
+}
+.prompt input {
+	flex: 1;
+	background: transparent;
+}
+.choices {
+	position: fixed;
+	inset: auto 0 24px;
+	z-index: 40;
+	overflow: hidden;
+	padding: 0 1ch;
+	white-space: nowrap;
+	background: var(--canvas);
+	border-top: 1px solid var(--line);
+}
+.help {
+	position: fixed !important;
+	bottom: 40px;
+	left: 50%;
+	translate: -50%;
+	z-index: 50;
+	max-height: calc(100vh - 100px);
+	background: var(--canvas);
+	width: max-content;
+	max-width: 96vw;
+}
+.help .box-title {
+	cursor: pointer;
+}
+.help dl {
+	display: grid;
+	grid-template-columns: max-content auto;
+	column-gap: 3ch;
+	max-height: calc(100vh - 160px);
+	overflow-y: auto;
+}

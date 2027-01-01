@@ -413,12 +413,12 @@ fn arm(which: c_int, time_us: u64) void {
 fn watchMemory(memory_max: u64) void {
     const pid = c.getpid();
 
-    while (true) {
-        if (memory.footprint(pid) > memory_max) c._exit(exit_memory);
-
+    // The other end of this loop is the end of the process, which takes the thread.
+    while (memory.footprint(pid) <= memory_max) {
         const pause: c.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
         _ = c.nanosleep(&pause, null);
     }
+    c._exit(exit_memory);
 }
 
 /// What the server processes run.

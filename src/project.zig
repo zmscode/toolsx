@@ -24,15 +24,16 @@ pub fn findRoot(
     /// An absolute path to a directory. The result is a part of it.
     start: []const u8,
 ) !?[]const u8 {
-    var path = start;
-    while (true) {
+    var next: ?[]const u8 = start;
+    while (next) |path| : (next = std.fs.path.dirname(path)) {
         var directory = try Io.Dir.openDirAbsolute(io, path, .{});
         defer directory.close(io);
         for (project_files) |name| {
             if (directory.access(io, name, .{})) |_| return path else |_| {}
         }
-        path = std.fs.path.dirname(path) orelse return null;
     }
+
+    return null;
 }
 
 /// A path that the user gives, from the root of the project. A path that does not
@@ -70,6 +71,31 @@ pub fn missingFile(io: Io, directory: Io.Dir) ?[]const u8 {
     }
 
     return null;
+}
+
+/// Tells if a directory of `path` marks the file as test code. That is a
+/// directory named `tests`, unless it holds `tests.zig`. Such a directory holds
+/// a module named `tests`.
+pub fn isInTestsDirectory(
+    /// The system interface.
+    io: Io,
+    /// The directory that `path` starts from.
+    root: Io.Dir,
+    /// A path of a file.
+    path: []const u8,
+) bool {
+    var parts = std.mem.splitAny(u8, path, "/\\");
+    while (parts.next()) |part| {
+        // The last part is the name of the file.
+        const end = parts.index orelse break;
+        if (!std.mem.eql(u8, part, "tests")) continue;
+        var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+        // A path that is too long for the buffer cannot name a file.
+        const marker = std.fmt.bufPrint(&buffer, "{s}tests.zig", .{path[0..end]}) catch return true;
+        root.access(io, marker, .{}) catch return true;
+    }
+
+    return false;
 }
 
 /// Tells if `path` is one of `excluded`, or is inside one.

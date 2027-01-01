@@ -29,6 +29,7 @@ pub const usage =
     \\  --jobs <n>           parallel processes (default: the CPU count)
     \\  --builds <n>         parallel builds of single mutants (default: half of --jobs)
     \\  --memory <MB>        most memory for all programs (default: half of the system memory)
+    \\  --build-timeout <s>  most time for the builds of the whole project (default: 600)
     \\  --optimize <mode>    debug or safe (default: debug)
     \\  --zig <path>         the compiler (default: zig)
     \\  --since <git ref>    run only mutants on lines that changed since the ref
@@ -68,6 +69,8 @@ pub const Options = struct {
     builds: usize = 0,
     /// In MB. Zero means half of the system memory.
     memory: u64 = 0,
+    /// In seconds. Zero means `build_timeout_seconds_default`.
+    build_timeout: u64 = 0,
     optimize: []const u8 = "debug",
     zig: []const u8 = "zig",
     /// The `zig build` step that runs the tests, from the config.
@@ -90,10 +93,10 @@ const cpu_factor: u64 = 5;
 /// The clock limit ends a test that waits and uses no CPU, such as a deadlock.
 /// It is `wall_floor_us + 2 * cpu limit + 3 * baseline clock time`.
 const wall_floor_us: u64 = 300_000;
-/// How often the tool reads the memory of a compiler.
 /// Marks a work directory. The tool deletes files only in such a directory, and
 /// does not copy it with the project.
 const marker_name = ".mutate-work";
+/// How often the tool reads the memory and the time of a compiler.
 const guard_pause_ms: u64 = 20;
 /// The memory limit of a test process is `test_memory_factor` times the most
 /// memory of its tests with no mutant, and at least `test_memory_floor`.
@@ -101,6 +104,9 @@ const test_memory_floor: u64 = 256 << 20;
 const test_memory_factor: u64 = 4;
 /// The least memory for the compiler of a single mutant.
 const build_memory_floor: u64 = 1 << 30;
+/// The time limit of a build of the whole project, when nothing gives one. No
+/// earlier step gives a time to scale from, and a healthy build takes much less.
+const build_timeout_seconds_default: u64 = 600;
 /// The build of a single mutant ends after this time plus ten shared builds.
 const alone_time_floor_ms: u64 = 60_000;
 const output_bytes_max = 64 * 1024 * 1024;
@@ -125,8 +131,8 @@ const Context = struct {
     /// The most memory and the time of the last shared build.
     build_peak: u64 = 0,
     build_ms: u64 = 0,
-    /// Builds of single mutants that passed a limit.
-    stopped_builds: u32 = 0,
+    /// Builds of single mutants that passed each limit.
+    stopped_builds: std.enums.EnumArray(Limit, u32) = .initFill(0),
     /// Mutants that were built one by one.
     built_alone: usize = 0,
 };
@@ -191,6 +197,7 @@ pub fn parseOptions(arena: Allocator, io: Io, args: []const [:0]const u8, caller
         .jobs = settings.parallel_process_count orelse 0,
         .builds = settings.parallel_build_count orelse 0,
         .memory = settings.memory_megabytes_max orelse 0,
+        .build_timeout = settings.build_timeout_seconds orelse 0,
         .optimize = @tagName(settings.build_optimize_mode),
     };
     // A `--src` flag replaces the paths of the file, and does not add to them.
@@ -250,6 +257,13 @@ fn rebaseLine(arena: Allocator, io: Io, from: []const u8, value: []const u8) ![]
     const path = try project_files.fromStart(arena, io, from, value[0..colon]);
 
     return std.mem.concat(arena, u8, &.{ path, value[colon..] });
+}
+
+/// The time limit of a build of the whole project.
+pub fn buildTimeMax(options: Options) Io.Duration {
+    const seconds = if (options.build_timeout > 0) options.build_timeout else build_timeout_seconds_default;
+
+    return .fromSeconds(@intCast(@min(seconds, std.math.maxInt(u32))));
 }
 
 /// Sets each option that is still empty.
@@ -314,7 +328,7 @@ fn parseSwitch(options: *Options, arg: []const u8) bool {
 }
 
 fn parseValue(arena: Allocator, options: *Options, arg: []const u8, value: []const u8) !void {
-    const Name = enum { @"--dir", @"--config", @"--src", @"--package-path", @"--module", @"--work", @"--jobs", @"--builds", @"--memory", @"--optimize", @"--zig", @"--order", @"--since", @"--only" };
+    const Name = enum { @"--dir", @"--config", @"--src", @"--package-path", @"--module", @"--work", @"--jobs", @"--builds", @"--memory", @"--build-timeout", @"--optimize", @"--zig", @"--order", @"--since", @"--only" };
     const name = std.meta.stringToEnum(Name, arg) orelse std.process.fatal("unknown option {s}\n{s}", .{ arg, usage });
 
     switch (name) {
@@ -330,6 +344,7 @@ fn parseValue(arena: Allocator, options: *Options, arg: []const u8, value: []con
         .@"--jobs" => options.jobs = try std.fmt.parseInt(usize, value, 10),
         .@"--builds" => options.builds = try std.fmt.parseInt(usize, value, 10),
         .@"--memory" => options.memory = try std.fmt.parseInt(u64, value, 10),
+        .@"--build-timeout" => options.build_timeout = try std.fmt.parseInt(u64, value, 10),
         .@"--optimize" => options.optimize = value,
         .@"--since" => options.since = value,
         .@"--only" => try options.only.append(arena, value),
@@ -582,11 +597,12 @@ fn isSkippedName(name: []const u8) bool {
 }
 
 /// False for test code: a change there does not test the tests.
-fn isMutable(path: []const u8) bool {
+fn isMutable(io: Io, root: Io.Dir, path: []const u8) bool {
     if (!std.mem.endsWith(u8, path, ".zig")) return false;
+    if (project_files.isInTestsDirectory(io, root, path)) return false;
     var parts = std.mem.splitAny(u8, path, "/\\");
     while (parts.next()) |part| {
-        if (std.mem.eql(u8, part, "tests") or std.mem.eql(u8, part, "test")) return false;
+        if (std.mem.eql(u8, part, "test")) return false;
     }
     const name = std.fs.path.basename(path);
 
@@ -612,7 +628,7 @@ fn readSources(context: *Context) ![]Source {
         var walker = try dir.walk(arena);
         defer walker.deinit();
         while (try walker.next(io)) |entry| {
-            if (entry.kind != .file or !isMutable(entry.path)) continue;
+            if (entry.kind != .file or !isMutable(io, dir, entry.path)) continue;
             const path = try std.fs.path.join(arena, &.{ source_path, entry.path });
             if (!project_files.isExcluded(path, context.options.excluded)) try paths.append(arena, path);
         }
@@ -700,41 +716,60 @@ fn succeeded(term: std.process.Child.Term) bool {
     return term == .exited and term.exited == 0;
 }
 
-const Limits = struct { memory_max: u64, time_max_ms: u64 };
+/// What a compiler run can use.
+pub const Limits = struct { memory_max: u64, time_max_ms: u64 };
+
+/// The limit that a compiler run passed.
+pub const Limit = enum { memory, time };
 
 /// Watches a compiler process, and ends it when it passes a limit.
 const Guard = struct {
     pid: std.posix.pid_t,
     limits: Limits,
     peak: u64 = 0,
-    stopped: bool = false,
+    stopped: ?Limit = null,
 
     fn watch(guard: *Guard, io: Io) void {
-        var waited_ms: u64 = 0;
-        while (true) : (waited_ms += guard_pause_ms) {
-            const used = memory.footprint(guard.pid);
-            guard.peak = @max(guard.peak, used);
-            if (used > guard.limits.memory_max or waited_ms > guard.limits.time_max_ms) break;
+        const started = Io.Clock.awake.now(io);
+        var passed = guard.passedLimit(io, started);
+        while (passed == null) : (passed = guard.passedLimit(io, started)) {
+            // The caller cancels this task when the compiler ends.
             io.sleep(.fromMilliseconds(guard_pause_ms), .awake) catch return;
         }
 
-        guard.stopped = true;
+        guard.stopped = passed;
         std.posix.kill(guard.pid, .KILL) catch {}; // It ended by itself in the meantime.
+    }
+
+    /// The limit that the compiler has passed now, if any. It also records the
+    /// most memory.
+    fn passedLimit(guard: *Guard, io: Io, started: Io.Timestamp) ?Limit {
+        const used = memory.footprint(guard.pid);
+        guard.peak = @max(guard.peak, used);
+        if (used > guard.limits.memory_max) return .memory;
+        const elapsed = started.durationTo(Io.Clock.awake.now(io));
+        if (elapsed.toMilliseconds() >= guard.limits.time_max_ms) return .time;
+
+        return null;
     }
 };
 
 /// The end of a compiler run.
-const Compiled = struct { term: std.process.Child.Term, peak: u64, stopped: bool };
+pub const Compiled = struct {
+    term: std.process.Child.Term,
+    peak: u64,
+    /// Null when the run passed no limit.
+    stopped: ?Limit,
+};
 
 /// Runs the compiler in `dir`, with its errors in the file `log`.
-fn compile(
-    context: *const Context,
+pub fn compile(
+    io: Io,
     dir: []const u8,
     argv: []const []const u8,
     log: []const u8,
     limits: Limits,
 ) !Compiled {
-    const io = context.io;
     var errors = try Io.Dir.cwd().createFile(io, log, .{});
     defer errors.close(io);
     var child = try std.process.spawn(io, .{
@@ -759,19 +794,15 @@ fn compile(
 /// build runs again.
 fn build(context: *Context, sources: []Source, skipped: *sites.Ids, rounds: *u32) !void {
     const argv = try buildArgs(context, try binaryPath(context));
-    const limits: Limits = .{ .memory_max = context.memory_max, .time_max_ms = std.math.maxInt(u64) };
+    const time_max = buildTimeMax(context.options);
+    const limits: Limits = .{ .memory_max = context.memory_max, .time_max_ms = @intCast(time_max.toMilliseconds()) };
 
     while (rounds.* < repair_rounds_max) {
         rounds.* += 1;
         const name = try std.fmt.allocPrint(context.arena, "build-{d}.log", .{rounds.*});
         const started = Stopwatch.start(context.io);
-        const result = try compile(context, context.tree_dir, argv, try workFile(context, name), limits);
-        if (result.stopped) {
-            const message = "the compiler used more than {d} MB and was stopped. Set a higher --memory.";
-            std.log.err(message, .{context.memory_max >> 20});
-
-            return error.Reported;
-        }
+        const result = try compile(context.io, context.tree_dir, argv, try workFile(context, name), limits);
+        if (result.stopped) |passed| return reportStopped(passed, limits);
         var watch = started;
         context.build_ms = watch.lap();
         context.build_peak = result.peak;
@@ -789,6 +820,22 @@ fn build(context: *Context, sources: []Source, skipped: *sites.Ids, rounds: *u32
     }
 
     std.log.err("the build still fails after {d} repairs", .{repair_rounds_max});
+
+    return error.Reported;
+}
+
+/// Writes why the shared build was stopped.
+fn reportStopped(passed: Limit, limits: Limits) error{Reported} {
+    switch (passed) {
+        .memory => {
+            const message = "the compiler used more than {d} MB and was stopped. Set a higher --memory.";
+            std.log.err(message, .{limits.memory_max >> 20});
+        },
+        .time => {
+            const message = "the compiler ran for more than {d} s and was stopped. Set a higher --build-timeout.";
+            std.log.err(message, .{limits.time_max_ms / std.time.ms_per_s});
+        },
+    }
 
     return error.Reported;
 }
@@ -943,10 +990,12 @@ fn readWork(context: *const Context, name: []const u8) ![]const u8 {
 
 /// Runs each test alone, with no mutant. Returns null when a test fails.
 fn baseline(context: *Context, id_count: u32) !?[]Test {
-    var jobs = context.options.jobs;
     var failures: []const []const u8 = &.{};
 
-    while (true) {
+    // Tests that share a file or a port can fail only in parallel, so a run that
+    // fails gets one more turn with one job.
+    var next_jobs: ?usize = context.options.jobs;
+    while (next_jobs) |jobs| : (next_jobs = if (jobs > 1) 1 else null) {
         const path = try workFile(context, "baseline.txt");
         const count_text = try std.fmt.allocPrint(context.arena, "{d}", .{id_count + 1});
         // Each process gets an equal part of the memory.
@@ -968,9 +1017,6 @@ fn baseline(context: *Context, id_count: u32) !?[]Test {
             }
             return tests;
         }
-        // Tests that share a file or a port can fail only in parallel.
-        if (jobs == 1) break;
-        jobs = 1;
     }
 
     const what = "These tests fail with no mutant. Each test runs alone, in its own process.\n";
@@ -1300,8 +1346,17 @@ const Queue = struct {
     singles: []Single,
     /// The next mutant that no worker has taken.
     next: std.atomic.Value(usize) = .init(0),
-    /// Builds that passed a limit.
-    stopped: std.atomic.Value(u32) = .init(0),
+    /// Builds that passed each limit.
+    stopped_memory: std.atomic.Value(u32) = .init(0),
+    stopped_time: std.atomic.Value(u32) = .init(0),
+
+    /// The next mutant, for one worker only. Null when all are taken.
+    fn take(queue: *Queue) ?*Single {
+        const index = queue.next.fetchAdd(1, .monotonic);
+        if (index >= queue.singles.len) return null;
+
+        return &queue.singles[index];
+    }
 };
 
 /// The mutants that need a build of their own. With `--alone`, these are all of them.
@@ -1351,7 +1406,8 @@ fn runSingles(context: *Context, tests: []const Test, singles: []Single, count: 
     defer group.cancel(context.io);
     for (workers) |worker| try group.concurrent(context.io, buildSingles, .{ &queue, worker });
     try group.await(context.io);
-    context.stopped_builds = queue.stopped.load(.monotonic);
+    context.stopped_builds.set(.memory, queue.stopped_memory.load(.monotonic));
+    context.stopped_builds.set(.time, queue.stopped_time.load(.monotonic));
 
     return clock.lap();
 }
@@ -1375,11 +1431,7 @@ fn makeWorker(context: *const Context, tests: []const Test, number: usize, limit
 }
 
 fn buildSingles(queue: *Queue, worker: Worker) void {
-    while (true) {
-        const index = queue.next.fetchAdd(1, .monotonic);
-        if (index >= queue.singles.len) return;
-        const single = &queue.singles[index];
-
+    while (queue.take()) |single| {
         single.outcome = runSingle(queue, worker, single.*) catch |failure| {
             single.failure = failure;
             continue;
@@ -1395,10 +1447,16 @@ fn runSingle(queue: *Queue, worker: Worker, single: Single) !Outcome {
 
     const changed = try sites.applyAlone(context.arena, source.text, source.first_id, single.id);
     try dir.writeFile(context.io, .{ .sub_path = source.path, .data = changed });
-    const result = try compile(context, worker.dir, worker.build_argv, worker.log, worker.limits);
+    const result = try compile(context.io, worker.dir, worker.build_argv, worker.log, worker.limits);
     try dir.writeFile(context.io, .{ .sub_path = source.path, .data = source.text });
-    if (result.stopped) _ = queue.stopped.fetchAdd(1, .monotonic);
-    if (result.stopped or !succeeded(result.term)) return .{ .status = .invalid };
+    if (result.stopped) |passed| {
+        const counter = switch (passed) {
+            .memory => &queue.stopped_memory,
+            .time => &queue.stopped_time,
+        };
+        _ = counter.fetchAdd(1, .monotonic);
+    }
+    if (result.stopped != null or !succeeded(result.term)) return .{ .status = .invalid };
 
     var outcomes: std.AutoHashMapUnmanaged(u32, Outcome) = .empty;
     try runPlan(context, worker.dir, worker.binary, worker.plan, &outcomes, queue.test_count, single.id, 1);
@@ -1515,9 +1573,11 @@ fn report(
     const missed: style.Role = if (not_reached > 0) .warning else .success;
     try style.print(terminal, missed, "not reached: {d}", .{not_reached});
     try out.writeByte('\n');
-    if (context.stopped_builds > 0) {
-        const stopped = "builds stopped at a limit: {d}, counted as invalid\n";
-        try style.print(terminal, .warning, stopped, .{context.stopped_builds});
+    const over_memory = context.stopped_builds.get(.memory);
+    const over_time = context.stopped_builds.get(.time);
+    if (over_memory + over_time > 0) {
+        const stopped = "builds stopped at the memory limit: {d}, at the time limit: {d}, counted as invalid\n";
+        try style.print(terminal, .warning, stopped, .{ over_memory, over_time });
     }
     if (caught + survived > 0) {
         const score = 100.0 * @as(f64, @floatFromInt(caught)) / @as(f64, @floatFromInt(caught + survived));
@@ -1554,6 +1614,7 @@ pub fn isScoreEnough(caught: u64, survived: u64, not_reached: u64, percent_min: 
 
 test {
     _ = @import("tests/inputs_test.zig");
+    _ = @import("tests/guard_test.zig");
     _ = @import("tests/memory_test.zig");
     _ = @import("tests/score_test.zig");
     _ = @import("tests/select_test.zig");

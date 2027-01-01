@@ -4,13 +4,13 @@
 //! The server stops on Ctrl-C, or on the close button of a page. A browser cannot
 //! read the pages from a file, so they need a server.
 //!
-//! It listens on 127.0.0.1 and serves only the four files that Zig makes and the
-//! files in `theme/`. It also serves the overview of a module, which is
-//! `<name>/<name>.md` in the sources. It reads a file of Zig again for each request.
+//! It listens on 127.0.0.1 and serves only the files in `app/`, and the two files
+//! that Zig makes from the sources: `main.wasm` reads `sources.tar`. It also serves
+//! the overview of a module, which is `<name>/<name>.md` in the sources. It reads a
+//! file of Zig again for each request.
 //!
-//! `theme/` gives the pages the look of the `zig-patterns` and `zig-docs` sites.
-//! The program holds those files, and adds them to `index.html`. The fonts are
-//! Martian Grotesk and Martian Mono, under the licenses beside them.
+//! `app/` is the pages, built from `web/` with `bun run build`. The program holds
+//! those files, so a user needs no Bun. THIRD_PARTY.md tells what is in them.
 //!
 //! ```bash
 //! toolsx docs
@@ -21,6 +21,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const style = @import("../style.zig");
+const env = @import("env.zig");
 /// What the server serves, and how.
 pub const Args = struct {
     /// The directory with the pages.
@@ -40,28 +41,18 @@ pub const Page = struct {
     name: []const u8,
     /// The `content-type` header of the response.
     content_type: []const u8,
-    /// The contents of a file of the theme. `null` for a file in the directory.
+    /// The contents of a file of the app. `null` for a file in the directory.
     embedded: ?[]const u8 = null,
 };
 
-/// The lines that add the theme to the page.
-const theme_tags =
-    \\<link rel="stylesheet" href="/phosphor.css">
-    \\<link rel="stylesheet" href="/theme.css">
-    \\<script src="/theme.js" defer></script>
-    \\
-;
-
 /// Each path that the server answers.
 const pages = [_]struct { []const u8, Page }{
-    .{
-        "/",
-        .{ .name = "index.html", .content_type = "text/html" },
-    },
-    .{
-        "/main.js",
-        .{ .name = "main.js", .content_type = "application/javascript" },
-    },
+    app("/", "index.html", "text/html"),
+    app("/app.js", "app.js", "application/javascript"),
+    app("/index.css", "index.css", "text/css"),
+    app("/inter-latin-wght-normal.woff2", "inter-latin-wght-normal.woff2", "font/woff2"),
+    app("/martian-nerd-regular.woff2", "martian-nerd-regular.woff2", "font/woff2"),
+    app("/martian-nerd-bold.woff2", "martian-nerd-bold.woff2", "font/woff2"),
     .{
         "/main.wasm",
         .{ .name = "main.wasm", .content_type = "application/wasm" },
@@ -70,23 +61,15 @@ const pages = [_]struct { []const u8, Page }{
         "/sources.tar",
         .{ .name = "sources.tar", .content_type = "application/x-tar" },
     },
-    theme("/theme.css", "style.css", "text/css"),
-    theme("/theme.js", "app.js", "application/javascript"),
-    theme("/fonts/grotesk-regular.woff2", "fonts/grotesk-regular.woff2", "font/woff2"),
-    theme("/fonts/grotesk-bold.woff2", "fonts/grotesk-bold.woff2", "font/woff2"),
-    theme("/fonts/mono-regular.woff2", "fonts/mono-regular.woff2", "font/woff2"),
-    theme("/fonts/mono-bold.woff2", "fonts/mono-bold.woff2", "font/woff2"),
-    theme("/phosphor.css", "phosphor.css", "text/css"),
-    theme("/fonts/phosphor.woff2", "fonts/phosphor.woff2", "font/woff2"),
 };
 
-/// One entry of `pages` for a file of the theme.
-fn theme(
+/// One entry of `pages` for a file of the app.
+fn app(
     comptime path: []const u8,
     comptime name: []const u8,
     comptime content_type: []const u8,
 ) struct { []const u8, Page } {
-    const contents = @embedFile("theme/" ++ name);
+    const contents = @embedFile("app/" ++ name);
 
     return .{ path, .{ .name = name, .content_type = content_type, .embedded = contents } };
 }
@@ -109,7 +92,15 @@ pub fn serve(init: std.process.Init, args: Args) !void {
     defer if (source) |opened| opened.close(io);
 
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(args.port) };
-    var server = address.listen(io, .{}) catch |err| switch (err) {
+    // A stopped server can leave its port in `TIME_WAIT`, so the address is used
+    // again. That also lets two servers share a port, so ask for a server first.
+    if (args.port != 0 and answers(io, address)) {
+        std.process.fatal(
+            "port {d} is in use. Stop the other server, or add --port=0.",
+            .{args.port},
+        );
+    }
+    var server = address.listen(io, .{ .reuse_address = true }) catch |err| switch (err) {
         error.AddressInUse => std.process.fatal(
             "port {d} is in use. Stop the other server, or add --port=0.",
             .{args.port},
@@ -131,15 +122,26 @@ pub fn serve(init: std.process.Init, args: Args) !void {
     try style.print(terminal, .note, " (Ctrl-C stops the server)", .{});
     try out.interface.writeByte('\n');
 
+    var arena: std.heap.ArenaAllocator = .init(init.gpa);
+    defer arena.deinit();
+    const about = try env.json(arena.allocator(), io, init.environ_map);
+
     var group: Io.Group = .init;
     defer group.cancel(io);
     if (!args.no_open_browser) group.async(io, openBrowser, .{ io, url });
 
-    // The server runs until the user stops the process.
-    while (true) {
-        const stream = try server.accept(io);
-        group.async(io, serveConnection, .{ init.gpa, io, dir, source, stream });
-    }
+    // The server runs until `accept` fails, which includes a cancel of this task.
+    // The close button and Ctrl-C end the whole program instead.
+    while (server.accept(io)) |stream| {
+        group.async(io, serveConnection, .{ init.gpa, io, dir, source, about, stream });
+    } else |err| return err;
+}
+
+/// Whether a server takes connections at `address`.
+fn answers(io: Io, address: Io.net.IpAddress) bool {
+    const stream = address.connect(io, .{ .mode = .stream }) catch return false;
+    stream.close(io);
+    return true;
 }
 
 /// Returns the file for the target of a request, or `null` if there is none.
@@ -195,21 +197,37 @@ fn sendOverview(
     try send(request, .{ .name = path, .content_type = "text/markdown" }, contents);
 }
 
-/// Adds the theme to the end of the `<head>` of a page.
-///
-/// Returns a new page that the caller owns. A page with no `</head>` gets no theme.
-///
-/// Errors:
-/// - `error.OutOfMemory`: `gpa` has no memory.
-pub fn withTheme(
-    /// Allocates the result.
-    gpa: std.mem.Allocator,
-    /// The page from Zig.
-    html: []const u8,
-) std.mem.Allocator.Error![]u8 {
-    const at = std.mem.find(u8, html, "</head>") orelse return gpa.dupe(u8, html);
+/// Returns true when `source` imports a module by its name, such as
+/// `@import("bench")`. The modules `std`, `builtin` and `root` do not count,
+/// because each program has them.
+pub fn importsModule(
+    /// The text of a Zig file.
+    source: [:0]const u8,
+) bool {
+    var tokens: std.zig.Tokenizer = .init(source);
 
-    return std.mem.concat(gpa, u8, &.{ html[0..at], theme_tags, html[at..] });
+    // Each token has at least one byte, and the last one is the end.
+    for (0..source.len + 1) |_| {
+        const token = tokens.next();
+        if (token.tag == .eof) return false;
+        if (token.tag != .builtin) continue;
+        if (!std.mem.eql(u8, source[token.loc.start..token.loc.end], "@import")) continue;
+        if (tokens.next().tag != .l_paren) continue;
+        const name = tokens.next();
+        if (name.tag != .string_literal) continue;
+        if (isNamed(source[name.loc.start + 1 .. name.loc.end - 1])) return true;
+    }
+
+    return false;
+}
+
+/// True for the name of a module that a build gives, and not for a file.
+fn isNamed(name: []const u8) bool {
+    for ([_][]const u8{ "std", "builtin", "root" }) |each| {
+        if (std.mem.eql(u8, name, each)) return false;
+    }
+
+    return !std.mem.endsWith(u8, name, ".zig") and !std.mem.endsWith(u8, name, ".zon");
 }
 
 /// Answers the requests of one connection, then closes it.
@@ -218,6 +236,7 @@ fn serveConnection(
     io: Io,
     dir: Io.Dir,
     source: ?Io.Dir,
+    about: []const u8,
     stream: Io.net.Stream,
 ) void {
     defer stream.close(io);
@@ -231,7 +250,7 @@ fn serveConnection(
     while (server.reader.state == .ready) {
         // A browser closes a connection at any time, so this is not a failure.
         var request = server.receiveHead() catch return;
-        respond(gpa, io, dir, source, &request) catch |err| {
+        respond(gpa, io, dir, source, about, &request) catch |err| {
             std.log.err("cannot serve {s}: {t}", .{ request.head.target, err });
 
             return;
@@ -257,6 +276,21 @@ pub fn isQuit(
         if (!std.ascii.eqlIgnoreCase(header.name, "x-stdx-docs")) continue;
 
         return std.mem.eql(u8, header.value, "quit");
+    }
+
+    return false;
+}
+
+/// Returns `true` when the `Host` header names this computer.
+pub fn isLocalHost(
+    /// The headers of the request.
+    headers: []const std.http.Header,
+) bool {
+    for (headers) |header| {
+        if (!std.ascii.eqlIgnoreCase(header.name, "host")) continue;
+
+        return std.mem.startsWith(u8, header.value, "127.0.0.1:") or
+            std.mem.startsWith(u8, header.value, "localhost:");
     }
 
     return false;
@@ -299,11 +333,21 @@ fn respond(
     io: Io,
     dir: Io.Dir,
     source: ?Io.Dir,
+    about: []const u8,
     request: *std.http.Server.Request,
 ) !void {
     var headers: [64]std.http.Header = undefined;
     if (isQuit(request.head.method, request.head.target, headersOf(request, &headers))) {
         try quit(io, request);
+    }
+    if (std.mem.eql(u8, request.head.target, "/env.json")) {
+        // A different site can point its own name at this computer. Its requests
+        // then have that name as the host.
+        if (!isLocalHost(headersOf(request, &headers))) {
+            return request.respond("not found\n", .{ .status = .not_found });
+        }
+
+        return send(request, .{ .name = "env.json", .content_type = "application/json" }, about);
     }
     if (overviewName(request.head.target)) |name| {
         return sendOverview(gpa, io, source, name, request);
@@ -312,13 +356,8 @@ fn respond(
         return request.respond("not found\n", .{ .status = .not_found });
     if (page.embedded) |contents| return send(request, page, contents);
 
-    var contents = try dir.readFileAlloc(io, page.name, gpa, .limited(file_bytes_max));
+    const contents = try dir.readFileAlloc(io, page.name, gpa, .limited(file_bytes_max));
     defer gpa.free(contents);
-    if (std.mem.eql(u8, page.name, "index.html")) {
-        const themed = try withTheme(gpa, contents);
-        gpa.free(contents);
-        contents = themed;
-    }
 
     try send(request, page, contents);
 }
@@ -350,5 +389,6 @@ fn openBrowser(io: Io, url: []const u8) void {
 }
 
 test {
+    _ = @import("env.zig");
     _ = @import("tests/docs_test.zig");
 }

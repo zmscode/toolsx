@@ -71,11 +71,6 @@
     - [ ] make `toolsx mutate` faster. The findings and the plan are in [mutate-speed.md](mutate-speed.md)
 - [ ] (?) add mutation test result types to `stdx.testing`
 - [ ] add more configuration capabilities in `toolsx.zon` where appropriate
-- [ ] capacity for either:
-    - [ ] basic mutation classification
-        - [ ] e.g. "caught", "missed", "unviable" and "timeout"
-    - [ ] advanced (detailed) mutation classification
-        - [ ] e.g. "caught", "missed", "unviable", "timeout", "crashed", "error", "equivalent", "inconclusive" and "no_coverage"
 - [ ] possible inspiration projects:
     - [ ] [mutasaurus](https://github.com/swtv-kaist/ZigZagFuzz) (note: for typescript)
     - [ ] [fallow](https://github.com/fallow-rs/fallow) (note: for typescript, written in rust)
@@ -108,12 +103,6 @@
     - [ ] [zig-tracer](https://github.com/nektro/zig-tracer)
     - [ ] [tracing](https://github.com/tokio-rs/tracing) (note: for rust)
 
-### check
-
-- [ ] add a new tool `toolsx check` that is fully customiseable
-    - [ ] the user can run either all build tools or a subset specified in `toolsx.zon`
-    - [ ] custom tool settings for when they are run through `check` as opposed when run on their own
-
 ### benchmark
 
 - [ ] save the runs and compare with an earlier run. The design is in [new_tools.md](new_tools.md)
@@ -127,14 +116,14 @@
 
 `toolsx callgraph` is done. The open work is in [callgraph-plan.md](callgraph-plan.md).
 
-- [ ] set up the patched compiler for the user: first `toolsx callgraph --setup`, then prebuilt downloads
+- [ ] download a prebuilt patched compiler, so that the user does not build one
 - [ ] find the targets of calls through a value, with types from the compiler
 - [ ] mark an answer that can be incomplete
 - [ ] `--why=<name>` shows the chain from a root to a function
-- [ ] harden: a time limit, a fuzz test, the `--path` failure, Linux and x86_64
+- [ ] harden: the `--path` failure, Linux and x86_64
 - [ ] follow the next Zig, which has no `--verbose-air`
 - [ ] speed and memory
-- [ ] names that are easy to type, a better summary and a clearer "not compiled"
+- [ ] a clearer "not compiled"
 
 ### ci
 
@@ -180,6 +169,22 @@
 - [x] tracing as a library, `stdx.trace`, with no new `toolsx` command: spans, counters, instant events, a build option, Chrome trace JSON, and a dump on a panic or a segfault
     - from trace
     - done: 2027-01-01 14:05 +1100, `stdx` commit `45f7d438`
+- [x] `toolsx check`, which runs all checks, or the ones that `toolsx.zon` lists. See [check.zig](../src/check.zig)
+    - from check
+    - with other settings for a tool when `check` runs it
+    - done: 2027-01-01 09:54 +1100, commit `dccfae3f`
+- [x] mutation classification: caught (failed, crashed, timeout, memory), survived, not reached and invalid
+    - from mutate
+    - done: 2027-01-01 05:46 +1100, commit `10767635`
+- [x] `toolsx callgraph --setup`, which builds the patched compiler
+    - from callgraph
+    - done: 2027-01-01
+- [x] a time limit and a fuzz test for `callgraph`
+    - from callgraph
+    - done: 2027-01-01 18:49 +1100, commit `99272e8e`
+- [x] near names for an unknown name, and the functions with the most callers in the summary
+    - from callgraph
+    - done: 2027-01-01 18:49 +1100, commit `99272e8e`
 
 ## parked
 
