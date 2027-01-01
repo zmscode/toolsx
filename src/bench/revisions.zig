@@ -5,7 +5,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const stdx = @import("stdx");
-const style = @import("../style.zig");
 
 const Repository = stdx.vcs.Repository;
 
@@ -60,40 +59,32 @@ pub fn checkout(arena: Allocator, io: Io, revision: []const u8) !Tree {
     return .{ .commit = commit, .path = path };
 }
 
-/// Shows the newest commits, and returns the id of the one that the user selects.
-pub fn pick(arena: Allocator, io: Io, mode: Io.Terminal.Mode) ![]const u8 {
-    if (!try Io.File.stdin().isTty(io)) {
-        std.log.err("--pick needs a terminal. Give --since=<revision>.", .{});
+/// The line of a commit in the list of `--pick`.
+pub fn pickLabel(arena: Allocator, commit: stdx.vcs.Commit) ![]const u8 {
+    const day = @divFloor(commit.time.nanoseconds, std.time.ns_per_day);
+    const date = try stdx.time.Date.fromEpochDay(@intCast(day));
+    const id = commit.change_id orelse commit.short_id;
 
-        return error.Reported;
-    }
+    return std.fmt.allocPrint(arena, "{s}  {f}  {s}", .{ id, date, commit.subject });
+}
+
+/// Shows the newest commits, and returns the id of the one that the user selects.
+pub fn pick(arena: Allocator, io: Io) ![]const u8 {
     const repository = try Repository.open(arena, io, ".");
     const commits = try repository.log(arena, io, pick_count);
-    var out_buffer: [4096]u8 = undefined;
-    var stderr = Io.File.stderr().writerStreaming(io, &out_buffer);
-    const terminal: Io.Terminal = .{ .writer = &stderr.interface, .mode = mode };
-    for (commits, 1..) |commit, number| {
-        try stderr.interface.print("{d: >3}  ", .{number});
-        try style.print(terminal, .place, "{s}", .{commit.change_id orelse commit.short_id});
-        try stderr.interface.writeAll("  ");
-        const seconds: u64 = @intCast(@max(@divFloor(commit.time.nanoseconds, std.time.ns_per_s), 0));
-        const day = (std.time.epoch.EpochSeconds{ .secs = seconds }).getEpochDay().calculateYearDay();
-        const month = day.calculateMonthDay();
-        try style.print(terminal, .note, "{d}-{d:0>2}-{d:0>2}", .{ day.year, month.month.numeric(), month.day_index + 1 });
-        try stderr.interface.print("  {s}\n", .{commit.subject});
-    }
-    try stderr.interface.writeAll("number of the commit to compare with: ");
-    try stderr.interface.flush();
+    const labels = try arena.alloc([]const u8, commits.len);
+    for (labels, commits) |*label, commit| label.* = try pickLabel(arena, commit);
 
-    var in_buffer: [128]u8 = undefined;
-    var stdin = Io.File.stdin().readerStreaming(io, &in_buffer);
-    const line = try stdin.interface.takeDelimiter('\n') orelse "";
-    const number = std.fmt.parseInt(usize, std.mem.trim(u8, line, " \r\t"), 10) catch 0;
-    if (number == 0 or number > commits.len) {
-        std.log.err("give a number from 1 to {d}", .{commits.len});
+    const number = stdx.Io.select(io, "Compare with", labels, .{ .rows = pick_count }) catch |err| {
+        switch (err) {
+            error.NotATerminal => std.log.err("--pick needs a terminal. Give --since=<revision>.", .{}),
+            error.Interrupted, error.EndOfInput => std.log.err("no commit was selected", .{}),
+            // lint:allow switch_else: each other error goes to the caller.
+            else => return err,
+        }
 
         return error.Reported;
-    }
+    };
 
-    return commits[number - 1].id;
+    return commits[number].id;
 }

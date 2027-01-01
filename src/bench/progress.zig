@@ -4,10 +4,13 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const draw = @import("stdx").Io.Terminal.draw;
+const stdx = @import("stdx");
 const measure = @import("measure.zig");
 const report = @import("report.zig");
 const style = @import("../style.zig");
+
+const Terminal = stdx.Io.Terminal;
+const draw = Terminal.draw;
 
 /// The time between two drawings of the line.
 const draw_interval: Io.Duration = .fromMilliseconds(100);
@@ -91,7 +94,7 @@ pub const Progress = struct {
         if (progress.task) |*task| task.cancel(progress.io);
         progress.task = null;
         // The report follows, so a failed write has no better place to go.
-        if (progress.live) progress.writeText("\r\x1b[2K") catch {};
+        if (progress.live) progress.clearLine() catch {};
     }
 
     pub fn started(progress: *Progress, current: Current) !void {
@@ -120,7 +123,7 @@ pub const Progress = struct {
         var buffer: [512]u8 = undefined;
         var writer = Io.File.stderr().writerStreaming(progress.io, &buffer);
         const terminal: Io.Terminal = .{ .writer = &writer.interface, .mode = progress.mode };
-        if (progress.live) try writer.interface.writeAll("\r\x1b[2K");
+        if (progress.live) try progress.clearLine();
         try style.print(terminal, .failure, "error:", .{});
         try writer.interface.print(" {s} ", .{name});
         try report.writeFailure(&writer.interface, failure);
@@ -166,14 +169,34 @@ pub const Progress = struct {
         return @intCast(@max(from.durationTo(.now(progress.io, .awake)).nanoseconds, 0));
     }
 
+    /// Draws over the line. It is cut to the window, so that it never wraps.
     fn drawLine(progress: *Progress) !void {
         const current = progress.current orelse return;
+        var text_buffer: [1024]u8 = undefined;
+        var text: Io.Writer = .fixed(&text_buffer);
+        // A text that is longer than the buffer is cut, as a long line is.
+        progress.describe(&text, current) catch {};
+        const window = try Terminal.windowSizeOr(progress.io, .stderr(), .standard);
+
         var buffer: [1024]u8 = undefined;
         var writer = Io.File.stderr().writerStreaming(progress.io, &buffer);
-        try writer.interface.writeAll("\r\x1b[2K");
-        try writer.interface.print("{s} ", .{draw.Spinner.dots.frame(progress.frame)});
-        try progress.describe(&writer.interface, current);
-        try writer.interface.flush();
+        var line: draw.LiveLine = .init(.{ .writer = &writer.interface, .mode = progress.mode }, .{
+            .width = window.columns,
+            .is_enabled = true,
+        });
+        try line.set("{s} {s}", .{ draw.Spinner.dots.frame(progress.frame), text.buffered() });
+    }
+
+    fn clearLine(progress: *Progress) !void {
+        var buffer: [16]u8 = undefined;
+        var writer = Io.File.stderr().writerStreaming(progress.io, &buffer);
+        var line: draw.LiveLine = .init(.{ .writer = &writer.interface, .mode = progress.mode }, .{
+            .width = 0,
+            .is_enabled = true,
+        });
+        // A new line does not know that an earlier one shows.
+        line.is_shown = true;
+        try line.clear();
     }
 
     fn writeLine(progress: *Progress, current: Current) !void {
@@ -210,9 +233,5 @@ pub const Progress = struct {
         try writer.writeAll(", about ");
         try report.writeTime(writer, @floatFromInt(elapsed_ns / progress.done_count * left));
         try writer.writeAll(" left");
-    }
-
-    fn writeText(progress: *Progress, text: []const u8) !void {
-        try Io.File.stderr().writeStreamingAll(progress.io, text);
     }
 };

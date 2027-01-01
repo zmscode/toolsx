@@ -4,6 +4,8 @@
 
 ### Changed
 
+- `toolsx bench --pick` shows a list that you move through with the arrow keys.
+- The progress line of `bench` is cut to the width of the window.
 - **Breaking:** a flag of `toolsx mutate` takes its value with `=`, as in
   `--jobs=4`, as the other commands do.
 - `toolsx` reads the whole command line with `stdx.flags`. The help text comes

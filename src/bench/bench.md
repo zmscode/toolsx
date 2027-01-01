@@ -23,7 +23,7 @@ toolsx bench --build                     # the time and size of a build
 | `--functions`       | Runs the function benchmarks                                   |
 | `--filter=<text>`   | Only the function benchmarks with this text in the name        |
 | `--since=<commit>`  | Compares with an earlier commit, such as `main` or `@-`         |
-| `--pick`            | Selects that commit from a list of the last 20                 |
+| `--pick`            | Selects that commit with the arrow keys, from the last 20      |
 | `--build`           | Measures the build                                             |
 | `--json=<file>`     | Writes the whole result, with each sample                      |
 | `--new=<directory>` | Makes `bench/` there, with a starter file                      |

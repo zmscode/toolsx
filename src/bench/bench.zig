@@ -190,5 +190,6 @@ test {
     _ = @import("tests/report_test.zig");
     _ = @import("tests/log_test.zig");
     _ = @import("tests/functions_test.zig");
+    _ = @import("tests/revisions_test.zig");
     _ = @import("session.zig");
 }

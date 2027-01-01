@@ -99,7 +99,7 @@ const Session = struct {
         const io = session.init.io;
         const request = session.request;
         var revision = request.since;
-        if (request.pick) revision = try revisions.pick(arena, io, session.color.err);
+        if (request.pick) revision = try revisions.pick(arena, io);
         const wanted = revision orelse return null;
         try session.begin(.{ .phase = .export_files, .name = wanted });
         defer session.stopLine();
