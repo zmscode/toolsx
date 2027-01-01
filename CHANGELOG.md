@@ -46,9 +46,12 @@
 - The docs pages look like a manual page in a terminal, in each theme. They have the
   keys of `less`, find in page, a `:` command line, link labels, marks, history
   an index from A to Z, and a terminal with `ls`, `cd`, `cat`, `grep` and `man`. The terminal is [xterm.js](https://xtermjs.org/), with
-  a Nerd Font, a TUI with the command `docs`, and has a prompt with your
+  a Nerd Font, and has a prompt with your
   user name and branch, a search of its history, and the help of your fish
   functions. The theme at the start is `0x96f`.
+- A reader for the docs, with the command `docs` in the terminal of the first
+  page. It shows the `.md` file of a module as a page, and the docs of each name
+  beside it.
 - The docs pages have a sidebar with a filter, tables for fields and parameters with
   default values, and examples with their explanation.
 - A theme list on the docs pages, with moss (dithered dot pictures), light, dark and eleven more themes.

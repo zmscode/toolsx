@@ -1,25 +1,30 @@
 // The window of the terminal. As a window it is the first page. As a drop-down it
-// is over each other page. The TUI makes it large.
+// is over each other page. The docs reader makes it large.
 
 import { useEffect, useRef, useState } from "react";
 import type { Model } from "../lib/model";
 import { quit } from "../lib/quit";
-import { type State, mount } from "../term/session";
+import { Reader } from "../reader/Reader";
+import { type State, closeDocs, mount, read } from "../term/session";
 import { Resize, type Size } from "./Resize";
 
 type Props = { model: Model; onExit: () => void; drop?: boolean };
 
 export function Terminal({ model, onExit, drop }: Props) {
 	const box = useRef<HTMLDivElement>(null);
-	const [{ title, big }, setState] = useState<State>({ title: "", big: false });
-	// The size that the reader gave the window, for the shell and for the TUI.
-	const [sizes, setSizes] = useState<{ shell?: Size; tui?: Size }>({});
-	const mode = big ? "tui" : "shell";
+	const [{ title, big, reading }, setState] = useState<State>({
+		title: "",
+		big: false,
+		reading: null,
+	});
+	// The size that the reader gave the window, for the shell and for the docs.
+	const [sizes, setSizes] = useState<{ shell?: Size; docs?: Size }>({});
+	const mode = big ? "docs" : "shell";
 	const size = sizes[mode];
 	useEffect(() => void mount(box.current!, { model, onExit, onState: setState }), [model, onExit]);
 	return (
 		<section
-			className={`ghostty ${drop ? "ghostty-drop" : ""} ${big ? "ghostty-big" : ""}`}
+			className={`ghostty ${drop ? "ghostty-drop" : ""} ${big ? "ghostty-big ghostty-reading" : ""}`}
 			aria-label="Terminal"
 			style={size && (drop ? { height: size.height } : size)}
 		>
@@ -50,7 +55,12 @@ export function Terminal({ model, onExit, drop }: Props) {
 					<span className="truncate">{title}</span>
 				</header>
 			)}
-			<div ref={box} className="ghostty-screen" />
+			<div className="ghostty-screen">
+				<div ref={box} className="contents" />
+				{reading !== null && (
+					<Reader model={model} start={reading} onPath={read} onQuit={closeDocs} />
+				)}
+			</div>
 		</section>
 	);
 }

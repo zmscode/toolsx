@@ -1,0 +1,537 @@
+/* The docs reader. Prose is in a type that is easy to read over many lines. Names,
+   code and controls are in the type of the terminal. The sizes do not follow the
+   terminal's grid, so a heading can be larger than its text. */
+
+.ghostty-screen {
+	container-type: inline-size;
+}
+/* The first page is a `main`, where the manual sets the text of a tab in. */
+.reader .side-body[role="tabpanel"] > * {
+	margin-left: 0;
+}
+.reader .reader-doc:focus-visible {
+	outline: none;
+}
+.ghostty-reading .term-host {
+	visibility: hidden;
+}
+
+.reader {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) clamp(300px, 32%, 440px);
+	grid-template-rows: minmax(0, 1fr) auto;
+	background: color-mix(in srgb, var(--canvas) 97%, transparent);
+	color: var(--body);
+}
+.reader,
+.reader * {
+	font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+.reader :is(h1, h2, h3, code, code *, pre, pre *, kbd, .mono, .mono *, .kind, .label) {
+	font-family: var(--font-mono);
+}
+.reader :is(a) {
+	color: var(--type);
+	text-decoration: none;
+}
+.reader a:hover {
+	text-decoration: underline;
+}
+.reader button {
+	cursor: pointer;
+}
+.reader :is(a, button, input, summary):focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* The page. A line of about 70 letters is comfortable to read. */
+.reader-doc {
+	grid-area: 1 / 1;
+	overflow-y: auto;
+	padding: 40px clamp(20px, 5cqi, 64px) 96px;
+	outline: none;
+}
+.reader-page {
+	max-width: 40rem;
+	margin: 0 auto;
+	font-size: 15.5px;
+	line-height: 1.65;
+}
+.reader-page h1 {
+	margin: 0 0 12px;
+	color: var(--ink);
+	font-size: 28px;
+	font-weight: 700;
+	line-height: 1.25;
+}
+.reader-page .lead {
+	color: var(--ink);
+	font-size: 18.5px;
+	line-height: 1.55;
+}
+/* More room above a heading than below it: the heading belongs to what follows. */
+.reader-page h2 {
+	margin: 40px 0 14px;
+	padding-top: 24px;
+	border-top: 1px solid var(--line);
+	color: var(--ink);
+	font-size: 16px;
+	font-weight: 700;
+	line-height: 1.4;
+}
+.reader-page h3 {
+	margin: 24px 0 6px;
+	color: var(--accent);
+	font-size: 12.5px;
+	font-weight: 700;
+}
+.reader-page :is(p, ul, ol, table, .code) {
+	margin-block: 0 14px;
+}
+.reader-page :is(ul, ol) {
+	padding-left: 22px;
+}
+.reader-page ul {
+	list-style: disc;
+}
+.reader-page ol {
+	list-style: decimal;
+}
+.reader-page li {
+	margin-block: 6px;
+}
+.reader-page li::marker {
+	color: var(--muted);
+}
+.reader-page strong {
+	color: var(--ink);
+	font-weight: 600;
+}
+.reader code {
+	font-size: 0.82em;
+}
+.reader pre {
+	overflow-x: auto;
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: 8px !important;
+	background: var(--surface);
+	color: var(--ink);
+	font-size: 12.5px;
+	line-height: 1.75;
+}
+.reader pre code {
+	font-size: 1em;
+}
+.reader .code {
+	position: relative;
+}
+.reader .code pre {
+	margin: 0;
+}
+.reader .copy {
+	position: absolute;
+	top: 6px;
+	right: 10px;
+	opacity: 0;
+	font-size: 11.5px;
+}
+.reader :is(.code, .code-block):hover .copy,
+.reader .copy:focus-visible {
+	opacity: 1;
+}
+.reader table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 14px;
+}
+.reader :is(th, td) {
+	padding: 6px 10px 6px 0;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+	vertical-align: top;
+}
+
+/* Names at the left, what they are at the right: the part to look through. */
+.reader .names {
+	margin: 0 0 8px;
+	padding: 0;
+	list-style: none;
+}
+.reader .row {
+	display: grid;
+	grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
+	align-items: baseline;
+	gap: 2px 20px;
+	margin: 0 -10px;
+	padding: 8px 10px;
+	border-radius: 6px !important;
+}
+.reader .row + .row {
+	border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.reader .row:not(.row-plain):hover {
+	background: var(--hover);
+	cursor: pointer;
+}
+/* The name that is open in the panel. */
+.reader .row:has(a[data-open]) {
+	background: var(--hover);
+}
+.reader-doc a[data-open] {
+	text-decoration: underline;
+}
+.reader .row-plain {
+	display: block;
+}
+.reader .row-name {
+	min-width: 0;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.reader .row-name a {
+	color: var(--fn);
+}
+.reader .row-name code {
+	font-size: 1em;
+}
+.reader .row-text {
+	font-size: 14.5px;
+	line-height: 1.55;
+}
+.reader .all {
+	margin-top: 40px;
+	padding-top: 16px;
+	border-top: 1px solid var(--line);
+}
+.reader .all summary {
+	margin-bottom: 8px;
+	color: var(--muted);
+	cursor: pointer;
+}
+
+/* The panel. */
+.reader-side {
+	grid-area: 1 / 2;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	border-left: 1px solid var(--line);
+	background: var(--surface);
+}
+.side-tabs,
+.detail {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+.reader-tabs,
+.detail-head {
+	display: flex;
+	gap: 4px;
+	padding: 12px;
+	border-bottom: 1px solid var(--line);
+}
+.reader .reader-tab,
+.reader .detail-head button,
+.reader .detail-web {
+	padding: 5px 13px;
+	border-radius: 999px !important;
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+.reader .reader-tab:hover,
+.reader .detail-head button:hover,
+.reader .detail-web:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+.reader .reader-tab[data-state="active"] {
+	background: var(--accent);
+	color: var(--canvas);
+	font-weight: 700;
+}
+.side-body,
+.detail-body {
+	flex: 1;
+	overflow-y: auto;
+	min-height: 0;
+	padding: 10px;
+}
+.side-body[hidden] {
+	display: none;
+}
+.reader .find {
+	width: 100%;
+	margin-bottom: 10px;
+	padding: 7px 12px;
+	border: 1px solid var(--line);
+	border-radius: 8px !important;
+	background: var(--canvas);
+	color: var(--ink);
+	font-size: 13.5px;
+}
+.reader :is(.folder, .file) {
+	display: block;
+	padding: 3px 10px;
+	border-left: 2px solid transparent;
+	color: var(--ink);
+	font-size: 12px;
+	line-height: 21px;
+}
+.reader .folder {
+	color: var(--accent);
+}
+.reader .file {
+	padding-block: 0;
+	padding-left: 30px;
+	line-height: 21px;
+}
+.reader :is(.folder, .file):hover,
+.reader .found:hover {
+	background: var(--hover);
+	text-decoration: none;
+}
+.reader :is(.folder, .file)[aria-current] {
+	border-left-color: var(--accent);
+	background: var(--hover);
+	font-weight: 700;
+}
+.reader .file .ext {
+	color: var(--comment);
+	font-weight: 400;
+}
+.reader .heading-link {
+	display: block;
+	width: 100%;
+	padding: 5px 12px;
+	border-left: 2px solid transparent;
+	color: var(--muted);
+	font-size: 13.5px;
+	text-align: left;
+}
+.reader .heading-sub {
+	padding-left: 28px;
+	font-size: 12.5px;
+}
+.reader .heading-link:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+.reader .heading-link[aria-current] {
+	border-left-color: var(--accent);
+	color: var(--ink);
+}
+.reader .found {
+	display: block;
+	padding: 6px 10px;
+	border-radius: 6px !important;
+}
+.reader .found .mono {
+	display: block;
+	color: var(--fn);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+.reader .found small {
+	display: block;
+	color: var(--muted);
+	font-size: 12.5px;
+	line-height: 1.45;
+}
+.reader .none {
+	padding: 6px 10px;
+	color: var(--muted);
+	font-size: 13.5px;
+}
+
+/* One name, in the panel. */
+.detail-head {
+	justify-content: space-between;
+}
+.detail-body {
+	padding: 18px 18px 48px;
+	font-size: 14px;
+	line-height: 1.6;
+}
+.reader .detail-body h2 {
+	color: var(--ink);
+	font-size: 17px;
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+.reader .detail-of {
+	margin: 2px 0 16px;
+	color: var(--muted);
+	font-size: 13px;
+}
+.reader .detail-body .label {
+	display: flex;
+	gap: 8px;
+	margin: 22px 0 8px;
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 700;
+}
+.reader .detail-body .prose {
+	font-size: 14px;
+	line-height: 1.6;
+}
+.reader .detail-body .prose > * + * {
+	margin-top: 10px;
+}
+.reader .detail-body .prose :is(ul, ol) {
+	padding-left: 20px;
+}
+.reader .code-block {
+	position: relative;
+	border: 0;
+	background: none;
+}
+.reader .code-block pre {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+}
+.reader .detail-body .pair-box,
+.reader .detail-body .pair-row {
+	display: block;
+}
+.reader .detail-body .pair-row {
+	padding-block: 8px;
+	border-bottom: 1px solid var(--line);
+}
+.reader .detail-body :is(.key-cell, .member) {
+	padding: 2px 0;
+	border: 0;
+	background: none;
+}
+/* The panel is narrow, so text and code go to the next line. Source keeps its
+   lines, because their numbers are beside them. */
+.reader .detail-body pre {
+	white-space: pre-wrap;
+}
+/* One box: the numbers and the code scroll as one. */
+.reader .detail-body .code-block.flex {
+	border: 1px solid var(--line);
+	border-radius: 8px !important;
+}
+.reader .detail-body .code-block.flex pre {
+	overflow: visible;
+	white-space: pre;
+	line-height: 1.7;
+	border: 0;
+	border-radius: 0 !important;
+}
+.reader .detail-body .code-block.flex .line-numbers {
+	border-right: 1px solid var(--line);
+	background: var(--surface);
+}
+.reader .detail-body .prose :not(pre) > code,
+.reader .detail-body .cause code {
+	font-size: 0.86em;
+	font-weight: 400;
+}
+.reader .detail-body .pair-box {
+	border: 0;
+}
+.reader .detail-body .pair-row pre {
+	padding: 0;
+	border: 0;
+	background: none;
+}
+.reader .detail-body .pair-row .kind {
+	display: none;
+}
+.reader .detail-body button.word {
+	margin-top: 8px;
+}
+.reader .detail-body button.word::before,
+.reader .detail-body button.word::after {
+	content: none;
+}
+.reader .detail-web,
+.reader .detail-body button.word {
+	display: block;
+	padding: 5px 13px;
+	border: 1px solid var(--line);
+	border-radius: 999px !important;
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+.reader .detail-web {
+	margin-top: 10px;
+}
+.reader .detail-body button.word:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+/* The keys, as a program of the terminal shows them. Each one is also a button. */
+.reader-keys {
+	grid-area: 2 / 1 / 3 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 22px;
+	padding: 8px 18px;
+	border-top: 1px solid var(--line);
+	background: var(--surface);
+	font-size: 11px;
+}
+.reader .reader-keys button {
+	color: var(--muted);
+}
+.reader .reader-keys button:hover {
+	color: var(--ink);
+}
+.reader-keys kbd {
+	margin-right: 8px;
+	color: var(--accent);
+	font-weight: 700;
+}
+.reader .reader-swap {
+	display: none;
+}
+.reader .reader-quit {
+	margin-left: auto;
+}
+
+/* A narrow window has room for the page or the panel. */
+@container (max-width: 760px) {
+	.reader {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.reader-side {
+		grid-area: 1 / 1;
+		display: none;
+		border-left: 0;
+	}
+	.reader[data-beside] .reader-side {
+		display: flex;
+	}
+	.reader[data-beside] .reader-doc {
+		display: none;
+	}
+	.reader .reader-swap {
+		display: block;
+	}
+	.reader .row {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@container (max-width: 560px) {
+	.reader .reader-extra {
+		display: none;
+	}
+	.reader-doc {
+		padding-top: 20px;
+	}
+}

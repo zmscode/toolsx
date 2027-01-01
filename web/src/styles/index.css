@@ -4,6 +4,7 @@
 @import "./motion.css";
 @import "@webtui/css/utils/box.css";
 @import "./terminal.css";
+@import "./reader.css";
 
 @font-face {
 	font-family: "Inter";

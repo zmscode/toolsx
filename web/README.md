@@ -25,6 +25,24 @@ bun run build
 This writes `src/docs/app/`. Commit those files with the change, then build
 `toolsx` again.
 
+## The reader
+
+The terminal is the way in, and the reader is for reading. Obey these rules when
+you change it.
+
+1. The page does not move. A name that you open shows beside it.
+2. The panel does one thing at a time: files, headings, saved names or one name.
+3. Prose has a proportional type, with about 70 characters in a line. Names and
+   code have the type of the terminal. The terminal's grid cannot do this, so
+   the reader is not drawn in the terminal.
+4. A heading is larger than its text, and has more space above it than below it.
+5. A list of names has two columns: the name, then what it is.
+6. Each key is also a button.
+
+The rules come from the `frontend-design` skill of Anthropic, the layout and type
+notes of [impeccable](https://github.com/pbakaus/impeccable) and
+[Nielsen Norman Group on how people scan](https://www.nngroup.com/articles/layer-cake-pattern-scanning/).
+
 ## Layout
 
 | Path              | Contents                                                                    |
@@ -32,6 +50,7 @@ This writes `src/docs/app/`. Commit those files with the change, then build
 | `src/pages/`      | One file for each view. `declaration/` is the page of a module or a type.   |
 | `src/shell/`      | What stays on the screen: header, sidebar, search and "On this page".       |
 | `src/term/`       | The terminal: its line, commands, prompt, history search and colours.       |
+| `src/reader/`     | The reader that `docs` opens: the page, the panel and the keys.             |
 | `src/fonts/`      | The Nerd Font of the terminal, with only the characters that it needs.      |
 | `src/components/` | Parts that the views use.                                                   |
 | `src/lib/`        | Code with no view: the `main.wasm` wrapper, the model and the text helpers. |

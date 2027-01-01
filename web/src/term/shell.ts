@@ -21,8 +21,8 @@ export type Shell = {
 	cd: (path: string) => void;
 	clear: () => void;
 	exit: () => void;
-	/** Opens the TUI at a name. */
-	tui: (path: string) => void;
+	/** Opens the docs reader at a name. */
+	docs: (path: string) => void;
 };
 
 const LINES_MAX = 60;
@@ -167,12 +167,12 @@ const done = () => "";
 export const SHELL: Record<string, Command> = {
 	docs: {
 		use: "docs [name]",
-		about: "Open the TUI. Also `toolsx docs`.",
+		about: "Read the docs, as a page. Also `toolsx docs`.",
 		example: "docs fmt",
 		run(shell, name) {
 			const item = resolve(shell.model, shell.cwd, name) ?? search(shell.model, name)[0];
 			if (!item) return a.red(`docs: ${name}: no such name`);
-			shell.tui(item.path);
+			shell.docs(item.path);
 			return "";
 		},
 	},

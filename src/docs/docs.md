@@ -10,8 +10,9 @@ toolsx docs
 
 ## On the pages
 
-The pages look like a manual page from an old web site, in a terminal. A theme
-changes only the colours.
+The pages look like a manual page from an old web site, in a terminal. The
+[reader](#the-reader) has a layout of its own, for long text. A theme changes
+only the colours.
 
 - **Terminal.** The first page is a window with a real terminal
   ([xterm.js](https://xtermjs.org/)), and `` ` `` opens it on each other
@@ -19,10 +20,6 @@ changes only the colours.
   them. `cat`, `sig`, `example` and `src` print a declaration, `man` opens its
   page, and `grep` finds lines in the source. `help` lists the commands. The
   red button of the window stops the server.
-- **TUI.** `docs`, or `toolsx docs`, opens a full-screen program in the terminal:
-  the names in a tree, and the docs, source and examples of the selected one.
-  The arrows or the mouse move in it, `/` filters, `o` opens the manual page and
-  `q` quits.
 - **Your shell.** The prompt has your user name, the directory, the branch and
   the version of Zig. `↑` or `Ctrl+R` searches the commands that you typed in
   the terminal, and a grey suggestion comes from them. The page cannot run a
@@ -73,6 +70,33 @@ code between them. Then the tags of that declaration show on the module too.
 ///
 /// #parsing #time
 ```
+
+## The reader
+
+Type `docs` in the terminal of the first page. The window becomes larger and
+shows the docs as a page. `docs fmt` opens one module.
+
+- The page at the left is the `.md` file of one module.
+- The panel at the right lists the modules, as one file for each.
+- Select a name in the page to read its docs in the panel. The page does not
+  move.
+- The panel gives the signature, text, parameters, errors, example and source of
+  the name.
+- **On this page** lists the headings of the page. **Saved** lists the names that
+  you saved.
+
+| Key            | Action                           |
+| -------------- | -------------------------------- |
+| `j`, `k`       | Show the next or the last module |
+| `/`            | Find a name                      |
+| `Tab`, `Enter` | Select a name and open it        |
+| `Esc`          | Close what is open               |
+| `[`, `]`       | Go back or forward               |
+| `m`            | Save the name                    |
+| `q`            | Go back to the terminal          |
+
+To change the size of the window, drag one of its edges. Double-click an edge to
+get the first size again.
 
 ## Check the doc comments
 

@@ -12,7 +12,6 @@ import { theme } from "./palette";
 import { CHEVRON, prompt } from "./prompt";
 import { type Shell, complete, execute, isCommand, resolve, root } from "./shell";
 import { trail } from "./tail";
-import * as browser from "./tui";
 import { readEnv } from "../lib/env";
 
 // The cell of the reader's Ghostty window, in CSS pixels.
@@ -32,14 +31,15 @@ let at = 0;
 let row = 0;
 let menu: { head: string; found: string[]; at: number } | undefined;
 let search: Search | undefined;
-let app: browser.Tui | undefined;
+/** The name that the docs reader shows, while it is open. */
+let reading: string | null = null;
 /** The last command, which the title of the window shows. */
 let ran = "";
 let closing = false;
 let onExit = () => {};
 let onState = (_: State) => {};
 
-export type State = { title: string; big: boolean };
+export type State = { title: string; big: boolean; reading: string | null };
 
 /** `/Volumes/Code/zig/stdx` shows as `/V/C/z/stdx`, as fish titles a window. */
 function folder() {
@@ -51,9 +51,9 @@ function folder() {
 /** Tells the window its title: the program that runs, or the command and place. */
 function tell() {
 	let title = `${line || ran} ${folder()}`.trim();
-	if (app) title = `docs ${app.selected}`;
+	if (reading !== null) title = `docs ${reading}`;
 	else if (search) title = `atuin ${folder()}`;
-	onState({ title, big: !!app });
+	onState({ title, big: reading !== null, reading });
 }
 
 /** `stdx.fmt` shows as `stdx/fmt`. */
@@ -133,42 +133,34 @@ function ask() {
 	tell();
 }
 
-function openTui(path: string) {
-	const opened = browser.tui(model, path, () => {
-		if (app === opened) drawTui();
-	});
-	app = opened;
-	// The other screen, no cursor, and the pointer, clicks and wheel of the mouse.
-	write("\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h");
-	drawTui();
-}
-
-function drawTui() {
-	app!.size = { columns: term!.cols, rows: term!.rows };
-	term!.write(browser.draw(app!));
+/** The docs reader takes the window, and the keys. */
+function openDocs(path: string) {
+	reading = path;
+	term!.blur();
 	tell();
 }
 
-function closeTui() {
-	app = undefined;
-	write("\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[?1049l\n");
+/** The reader has another name open, which the title shows. */
+export function read(path: string) {
+	if (reading === null || reading === path) return;
+	reading = path;
+	tell();
+}
+
+/** Goes back to the shell. With `page`, goes on to the web page of that name. */
+export function closeDocs(page?: string) {
+	reading = null;
 	ran = "";
 	tell();
+	if (page) location.hash = page;
 	// The prompt comes when the window is small again, so its right end fits.
 	closing = true;
 	setTimeout(() => {
 		closing = false;
 		fit.fit();
 		ask();
+		if (host.isConnected) term!.focus();
 	}, 340);
-}
-
-function tuiKey(data: string) {
-	const result = browser.key(app!, data);
-	if (result === "draw") return drawTui();
-	if (result === "none") return;
-	closeTui();
-	if (result !== "quit") location.hash = result.man;
 }
 
 function submit(next = line) {
@@ -191,15 +183,15 @@ function submit(next = line) {
 			cleared = true;
 		},
 		exit: onExit,
-		tui: (path) => {
+		docs: (path) => {
 			wanted = path;
 		},
 	};
 	const out = execute(shell, line);
 	if (wanted) {
 		line = "";
-		write("\n");
-		return openTui(wanted);
+		write("\n\n");
+		return openDocs(wanted);
 	}
 	if (cleared) term!.reset();
 	else write(`\n${out ? `${out}\n` : ""}\n`);
@@ -267,8 +259,7 @@ const after = () => line.slice(at);
 
 function input(data: string) {
 	const key = data.replace("\x1bO", "\x1b[");
-	if (closing) return;
-	if (app) return tuiKey(key);
+	if (closing || reading !== null) return;
 	if (search) return searchKey(key);
 	if (key === "\t") return tab(false);
 	if (key === "\x1b[Z") return tab(true);
@@ -313,8 +304,6 @@ function input(data: string) {
 function follow(uri: string) {
 	const [kind, ...rest] = uri.split(":");
 	const value = rest.join(":");
-	// The TUI reads the mouse, and follows its own links.
-	if (app) return;
 	if (kind === "page") location.hash = value;
 	else if (kind === "run" && !search) submit(value);
 }
@@ -364,7 +353,6 @@ async function start() {
 		term!.scrollToBottom();
 		row = Math.floor((2 + at) / next.cols);
 		if (search) write(draw(search, next.cols, next.rows));
-		if (app) drawTui();
 	}).observe(host);
 	ask();
 	next.focus();
@@ -382,7 +370,7 @@ export async function mount(box: HTMLElement, options: Mount) {
 	await (starting ??= start());
 	fit.fit();
 	toEnd();
-	term!.focus();
+	if (reading === null) term!.focus();
 	tell();
 }
 
@@ -390,7 +378,7 @@ export async function mount(box: HTMLElement, options: Mount) {
 export function moveTo(path: string) {
 	if (path === cwd) return;
 	cwd = path;
-	if (!term || app || search) return;
+	if (!term || reading !== null || search) return;
 	write(`${row ? `\x1b[${row}A` : ""}\x1b[1A\r\x1b[J${prompt(short(), term.cols)}\n`);
 	row = 0;
 	render();
